@@ -1,0 +1,27 @@
+extends SceneTree
+# Plays whole matches with 16 bots and no clients, faster than real time.
+var sv: Server
+var left := 4
+func _initialize() -> void:
+	var net := Net.new()
+	sv = Server.new()
+	sv.net = net
+	net.owner_obj = sv
+	root.add_child(net)
+	root.add_child(sv)
+	sv.finished.connect(_done)
+	_next.call_deferred()
+func _next() -> void:
+	sv.fixed_seed = 100 + left
+	sv.rng.seed = left
+	sv.stats = {"shots": 0, "hits": 0, "max_ms": 0.0, "sum_ms": 0.0, "ticks": 0, "drowned": 0}
+	sv.start_match()
+	for t in [60, 120, 200]: pass
+func _done(w: Pawn) -> void:
+	var alive := sv.pawns.values().filter(func(q): return q.alive).size()
+	print("RESULT alive=%d winner_hp=%.0f shots=%d hits=%d drowned=%d armed=%d tick avg=%.2fms max=%.1fms" % [alive, w.hp, sv.stats.shots, sv.stats.hits, sv.stats.drowned,
+		sv.pawns.values().filter(func(q): return q.slots[1][0] >= 0).size(), sv.stats.sum_ms / sv.stats.ticks, sv.stats.max_ms])
+	left -= 1
+	sv.running = false
+	if left == 0: quit()
+	else: _next.call_deferred()

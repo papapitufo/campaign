@@ -1,0 +1,42 @@
+extends SceneTree
+# Walks a robot through every door, up every staircase to the roof, and across every rooftop walkway.
+var p: Pawn
+func go(to: Vector3, limit := 6.0) -> bool:
+	var t := 0.0
+	while t < limit:
+		var d := to - p.position
+		if Vector2(d.x, d.z).length() < 0.35: return true
+		p.step(PackedFloat32Array([0, 0, -1, atan2(-d.x, -d.z), 0, 0, 0]))
+		t += Rules.DT
+	return false
+func _initialize() -> void: _run.call_deferred()
+func _run() -> void:
+	var tally := {"doors": [0, 0], "flights": [0, 0], "decks": [0, 0]}
+	for sd in [5, 11, 23, 42, 101, 202, 303, 404, 505, 606, 7777, 88888, 123456, 430699, 999999, 1]:
+		var a := Arena.new(); root.add_child(a); a.build(sd)
+		p = Pawn.new(); root.add_child(p); p.gliding = false
+		for i in 3: await physics_frame
+		for h in a.houses:
+			var t: Transform3D = h.t
+			for d: Transform3D in h.doors:
+				p.position = d * Vector3(0, 0.1, 1.7); p.velocity = Vector3.ZERO
+				tally.doors[1] += 1
+				if go(d * Vector3(0, 0, -1.3), 3.0): tally.doors[0] += 1
+				else: print("DOOR blocked seed %d house at %s, stopped at %s" % [sd, t.origin, d.affine_inverse() * p.position])
+			var x: float = -h.w / 2 + Buildings.T + Buildings.LANE / 2 - 0.05
+			for f in h.floors:
+				p.position = t * Vector3(x, f * Buildings.H + 0.15, -Buildings.RUN - 0.9); p.velocity = Vector3.ZERO
+				tally.flights[1] += 1
+				var ok := go(t * Vector3(x, 0, Buildings.RUN + 0.9), 5.0)
+				if ok and absf(p.position.y - t.origin.y - (f + 1) * Buildings.H) < 0.25: tally.flights[0] += 1
+				else: print("STAIR failed seed %d floor %d of %d at %s, ended %s" % [sd, f, h.floors, t.origin, t.affine_inverse() * p.position])
+		for d: Transform3D in a.decks:
+			var w := d.basis.get_scale().x / 2 + 1.2
+			p.position = d.origin + Vector3(-w, 0.3, 0); p.velocity = Vector3.ZERO
+			tally.decks[1] += 1
+			if go(d.origin + Vector3(w, 0, 0), 6.0) and absf(p.position.y - d.origin.y) < 0.6: tally.decks[0] += 1
+			else: print("DECK failed seed %d at %s, ended %s" % [sd, d.origin, p.position - d.origin])
+		a.queue_free(); p.queue_free()
+		await physics_frame
+	print("WALK ", tally)
+	quit()

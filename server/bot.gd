@@ -18,6 +18,14 @@ var detour_dir := 1.0
 var last := Vector3.ZERO
 var fire_gate := 0.0
 var skill := 0.5
+var hurry := false
+var cover := Vector3.INF # where it is backing off to
+var cover_for := 0.0
+var last_seen := Vector3.INF
+var chase := 0.0
+var toss := 0.0 # winding up a throw
+var path: Array[Vector3] = []
+var path_for := Vector3.INF
 
 func _init(server: Node, pawn: Pawn, sd: int) -> void:
 	sv = server
@@ -28,15 +36,33 @@ func _init(server: Node, pawn: Pawn, sd: int) -> void:
 	yaw = pawn.yaw
 	goal = _wander()
 
+func _inside(safe: Vector3) -> Vector3:
+	var p := Vector3.ZERO
+	for t in 8:
+		var q := rng.randf() * TAU
+		var d := sqrt(rng.randf()) * safe.z * 0.75
+		p = Vector3(safe.x + cos(q) * d, 0, safe.y + sin(q) * d)
+		if sv.arena.height(p.x, p.z) > 0.5: break
+	return p
+
+func _loot_goal(a: Arena) -> Vector3: # bots search ground floors and open ground
+	for t in 8:
+		var p: Vector3 = a.loot_spots[rng.randi() % a.loot_spots.size()]
+		if p.y < a.height(p.x, p.z) + 1.0: return p
+	return a.loot_spots[0]
+
 func _wander() -> Vector3:
 	var a: Arena = sv.arena
-	if rng.randf() < 0.6 and a.loot_spots.size() > 0: return a.loot_spots[rng.randi() % a.loot_spots.size()]
+	if sv.time > 60.0 and rng.randf() < 0.7: return _inside(sv.zone.next_ring(sv.time))
+	if rng.randf() < 0.6 and a.loot_spots.size() > 0: return _loot_goal(a)
 	var h: Vector4 = a.hills[rng.randi() % a.hills.size()]
 	return Vector3(h.x + rng.randf_range(-25, 25), 0, h.y + rng.randf_range(-25, 25))
 
 func _think() -> void:
 	foe = null
-	var best := 75.0
+	var held := Rules.tuned(me.slots[me.slot][0], me.slots[me.slot][3])
+	var scoped: bool = held.has("scope")
+	var best: float = [75.0, 100.0, 140.0][sv.level] if scoped else 75.0
 	for p: Pawn in sv.pawns.values():
 		if p == me or not p.alive or p.gliding: continue
 		var d := me.position.distance_to(p.position)
@@ -45,33 +71,60 @@ func _think() -> void:
 		var to := (p.eye() - me.eye()).normalized()
 		if d > 14 and to.dot(Rules.forward(yaw, 0)) < 0.2: continue
 		if p.crouched and d > 40: continue
-		if me.ray(me.eye(), p.eye()).is_empty():
+		if me.ray(me.eye(), p.eye()).is_empty() and (sv.clouds.is_empty() or not sv.smoked(me.eye(), p.eye())):
 			best = d
 			foe = p
-	var a: Arena = sv.arena
-	var fc := Rules.forecast(sv.time)
-	var need: float = fc[2] + 1.0
-	if (fc[1] or fc[0] < 32.0) and a.height(me.position.x, me.position.z) < need:
-		var pick := Vector3.ZERO
-		var cost := INF
-		for h in a.hills: # nearest hill that stays dry
-			var c := Vector2(h.x - me.position.x, h.y - me.position.z).length()
-			if a.height(h.x, h.y) > need and c < cost:
-				cost = c
-				pick = Vector3(h.x + rng.randf_range(-7, 7), 0, h.y + rng.randf_range(-7, 7))
-		if cost == INF: pick = Vector3(a.hills[0].x, 0, a.hills[0].y)
-		if a.height(goal.x, goal.z) < need: goal = pick
+	if foe != null:
+		last_seen = foe.position
+		chase = 5.0
+		if cover == Vector3.INF and rng.randf() < lerpf(0.25, 0.9, skill) and (me.hp < 45 or (me.reload_left > 0.8 and best < 40)): _find_cover()
+		if toss <= 0 and me.frags > 0 and best > 9.0 and best < 18.0 and me.cool <= 0 and rng.randf() < 0.10 + 0.15 * skill: toss = 0.9
+	elif chase > 0 and last_seen != Vector3.INF and not hurry and me.hp > 50 and rng.randf() < 0.5: goal = last_seen
+	var st: Array = sv.zone.status(sv.time)
+	var safe: Vector3 = sv.zone.next_ring(sv.time)
+	var gap := Vector2(me.position.x - safe.x, me.position.z - safe.y).length() - safe.z * 0.85
+	hurry = (st[2] or st[1] < 12.0 + gap / 6.0) and gap > 0
+	if hurry:
+		if Vector2(goal.x - safe.x, goal.z - safe.y).length() > safe.z * 0.8: goal = _inside(safe)
 	elif me.slots[1][0] < 0 or rng.randf() < 0.15:
 		var near := 60.0
 		for l in sv.loot.values():
-			if l[0] >= 100 or l[0] == 0: continue
+			if (l[0] >= 100 and l[0] < Rules.FRAGS) or l[0] == 0: continue
 			var d: float = me.position.distance_to(l[1])
-			if d < near and me.slots[1][0] < 0 and l[1].y > Rules.sea(sv.time):
+			if d < near and absf(l[1].y - me.position.y) < 2.5 and me.slots[1][0] < 0 and sv.zone.outside(l[1], sv.time + 20.0) < 0:
 				near = d
 				goal = l[1]
 	if Vector2(goal.x - me.position.x, goal.z - me.position.z).length() < 2.5: goal = _wander()
 	if rng.randf() < 0.25: strafe = -strafe
 	err = Vector2(rng.randfn(), rng.randfn()) * lerpf(0.075, 0.014, skill)
+
+# The nearest spot the enemy cannot see
+func _find_cover() -> void:
+	var near := INF
+	for i in 14:
+		var a := i * TAU / 14 + rng.randf() * 0.3
+		for d in [3.0, 6.5, 11.0]:
+			var p := me.position + Vector3(cos(a) * d, 0, sin(a) * d)
+			p.y = maxf(sv.arena.height(p.x, p.z), me.position.y - 1.5)
+			if d >= near or sv.zone.outside(p, sv.time + 6.0) > 0: continue
+			var chest := p + Vector3(0, 1.1, 0)
+			if me.ray(foe.eye(), chest).is_empty(): continue
+			if not me.ray(me.position + Vector3(0, 0.8, 0), chest).is_empty(): continue # must be able to walk there
+			near = d
+			cover = p
+	cover_for = 5.0
+
+# The next point on the way to the goal, going through doors.
+func _step_to() -> Vector3:
+	if me.gliding: return goal
+	if path_for != goal:
+		path_for = goal
+		var house := -1
+		for q in sv.arena.inside:
+			if q[0] == goal: house = q[1]
+		path = sv.arena.route(me.position, goal, house)
+	while path.size() > 1 and Vector2(path[0].x - me.position.x, path[0].z - me.position.z).length() < 0.7: path.pop_front()
+	return path[0]
 
 func input(dt: float) -> PackedFloat32Array:
 	think -= dt
@@ -80,21 +133,44 @@ func input(dt: float) -> PackedFloat32Array:
 		_think()
 	var b := 0
 	var move := Vector2.ZERO
-	var to := goal - me.position
+	var to := _step_to() - me.position
 	var want := atan2(-to.x, -to.z)
 	var want_p := 0.0
-	var gun: Dictionary = Rules.GUNS[me.slots[me.slot][0]]
+	var gun := Rules.tuned(me.slots[me.slot][0], me.slots[me.slot][3])
+	chase = maxf(0, chase - dt)
+	cover_for -= dt
+	if cover_for <= 0: cover = Vector3.INF
+	toss = maxf(0, toss - dt)
 	if foe != null and foe.alive and not me.gliding:
 		seen_for += dt
 		var d := me.eye().distance_to(foe.eye())
+		var t: float = d / gun.speed
 		var at := foe.eye() - Vector3(0, 0.35, 0) - me.aim_origin()
-		want = atan2(-at.x, -at.z) + err.x
-		want_p = atan2(at.y, Vector2(at.x, at.z).length()) + err.y
+		at += foe.velocity * t * lerpf(0.4, 1.0, skill) + Vector3(0, 0.5 * Rules.GRAVITY * t * t, 0) # lead and drop
+		var far: bool = gun.has("scope") and d > 38.0
+		var shake := err * (0.45 if far else 1.0)
+		want = atan2(-at.x, -at.z) + shake.x
+		want_p = atan2(at.y, Vector2(at.x, at.z).length()) + shake.y
 		if d > 12: b |= Rules.AIM
 		move = Vector2(strafe * 0.8, -0.6 if d > gun.far * 0.7 else 0.25)
-		var react := lerpf(1.0, 0.3, skill)
+		if far: # settle down for the long shot, shift now and then
+			move = Vector2(strafe * 0.7, 0) if fmod(sv.time + me.id * 1.7, 5.0) < 1.1 else Vector2.ZERO
+			b |= Rules.CROUCH
+		if cover != Vector3.INF:
+			var away := cover - me.position
+			if Vector2(away.x, away.z).length() > 0.6:
+				var local := Basis(Vector3.UP, -yaw) * away.normalized()
+				move = Vector2(local.x, local.z).normalized()
+				b &= ~(Rules.CROUCH | Rules.AIM)
+				if me.smokes > 0 and me.hp < 40 and me.cool <= 0 and int(sv.time * 4) % 2 == 0: b |= Rules.SMOKE
+		var react := lerpf(1.0, 0.3, skill) + (0.6 if far else 0.0)
 		fire_gate -= dt
-		if seen_for > react and absf(angle_difference(yaw, want)) < 0.10 and fire_gate <= 0:
+		if toss > 0:
+			want_p = 0.5 * asin(clampf(15.0 * d / 289.0, 0, 1)) - 0.22
+			if absf(pitch - want_p) < 0.08 and absf(angle_difference(yaw, want)) < 0.12:
+				b |= Rules.FRAG
+				toss = 0.0
+		elif seen_for > react and absf(angle_difference(yaw, want)) < (0.03 if far else 0.10) and fire_gate <= 0:
 			b |= Rules.FIRE
 			if not gun.auto: fire_gate = 60.0 / gun.rpm + rng.randf_range(0.08, 0.35)
 			elif rng.randf() < 0.05: fire_gate = rng.randf_range(0.2, 0.6)
@@ -118,8 +194,10 @@ func input(dt: float) -> PackedFloat32Array:
 		if stuck > 0.5: b |= Rules.JUMP
 		if stuck > 2.0:
 			stuck = 0
+			path_for = Vector3.INF
 			goal = _wander()
 	last = me.position
+	if foe == null and me.hp < 60 and me.balms > 0 and me.heal_left <= 0: b |= Rules.HEAL
 	if me.slots[me.slot][1] + me.slots[me.slot][2] == 0 or (me.slot == 0 and me.slots[1][0] > 0 and me.slots[1][1] + me.slots[1][2] > 0):
 		if int(sv.time * 4) % 2 == 0: b |= Rules.SWAP
 	var turn := lerpf(4.0, 9.0, skill) * dt

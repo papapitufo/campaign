@@ -4,6 +4,7 @@ extends Node
 var g := Game.new()
 var at := Vector3.ZERO
 var gun := 4
+var fits := 0
 var gliding := false
 var foes := []
 var dir := ""
@@ -14,7 +15,7 @@ func click(b: JoyButton) -> void:
 		var e := InputEventJoypadButton.new(); e.button_index = b; e.pressed = d; Input.parse_input_event(e)
 		for i in 4: await get_tree().process_frame
 func snap() -> void:
-	var d := PackedFloat32Array([g.clock(), 0, 1600 / 100 + 100, 1, at.x, at.y, at.z, 0, 0, 0, 1, int(gliding), 100, 50, 1, 1, 0, 12, 48, gun, Rules.GUNS[gun].mag, 20, 0, 0, 0])
+	var d := PackedFloat32Array([g.clock(), 0, 1600 / 100 + 100, 1, at.x, at.y, at.z, 0, 0, 0, 1, int(gliding), 100, 50, 1, 1, 0, 12, 48, gun, Rules.GUNS[gun].mag, 20, 0, 0, 0, 0, fits, 2, 2])
 	for k in foes.size(): d.append_array(PackedFloat32Array([k + 2, foes[k].x, foes[k].y, foes[k].z, k * 1.3, 0, 1, 2]))
 	g._take_snap(d)
 func wait(s: float) -> void:
@@ -31,7 +32,7 @@ func _ready() -> void:
 	get_window().size = Vector2i(1600, 900)
 	Sounds.load_all(); Avatar.prepare(self)
 	g.quality = 2; g.lag = 1.0; g.loss = 100.0; add_child(g)
-	g.on_event("match", [5, 1, [[1, "You", 0], [2, "A", 1], [3, "B", 2], [4, "C", 0]], [], 0.0, 1])
+	g.on_event("match", [5, 1, [[1, "You", 0, 1], [2, "A", 1, 4], [3, "B", 2, 3], [4, "C", 0, 0]], [], 0.0, 1])
 	var h := func(x: float, z: float) -> Vector3: return Vector3(x, g.arena.height(x, z), z)
 	# --- glide
 	gliding = true; at = Vector3(0, 95, 205); snap()
@@ -75,4 +76,11 @@ func _ready() -> void:
 	gun = 2; g.yaw = 0.9; g.pitch = -0.12; await wait(0.7); g.fired.clear(); trigger(true); await wait(0.5); await still("wall"); trigger(false); await wait(0.6); await still("wall_after")
 	var m: Array = g.shots.bits.mark[-1]; print("MARK at ", m[0], " facing ", m[8].z)
 	side.look_at_from_position(m[0] + m[8].z * 1.6 + Vector3(0.7, 0.3, 0.5), m[0]); side.make_current(); await wait(0.2); await still("mark")
+	# grenade, smoke, fitted gun
+	g.cam.make_current(); fits = 11; gun = 2; g.yaw = 0.05; g.pitch = 0.1; await wait(0.7); await click(JOY_BUTTON_RIGHT_SHOULDER); await wait(0.5); await still("can"); await wait(1.6)
+	g.on_event("boom", [0, h.call(-19, 28) + Vector3(0, 0.1, 0)]); await wait(0.07); await still("boom"); await wait(0.4); await still("boom2")
+	g.on_event("boom", [1, h.call(-19, 26)]); await wait(2.0); await still("smoke")
+	side.look_at_from_position(at + Vector3(1.6, 1.6, -1.6), at + Vector3(0, 1.3, -0.5)); side.make_current(); await wait(0.3); await still("fitted")
+	for q in [5, 6]: gun = q; fits = 0; await wait(0.4); await still("gun%d" % q)
+	g.hud.report = [3, 16, 4, 512, 61, 22, 187.0]; g.cam.make_current(); await wait(0.2); await still("report")
 	print("DONE shots=%d" % g.stats.shots); get_tree().quit()

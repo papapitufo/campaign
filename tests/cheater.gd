@@ -13,12 +13,14 @@ var top := 0.0
 var last := PackedFloat32Array()
 func go(port: int) -> void:
 	net.owner_obj = self
-	multiplayer.connected_to_server.connect(func(): net.c_join.rpc_id(1, "Cheater", Rules.VERSION))
+	multiplayer.connected_to_server.connect(func(): net.c_join.rpc_id(1, "Cheater", Rules.VERSION, 99, -5))
 	var e := ENetMultiplayerPeer.new()
 	e.create_client("127.0.0.1", port)
 	multiplayer.multiplayer_peer = e
 func on_event(k: String, d: Array) -> void:
-	if k == "match": mine = d[1]
+	if k == "match":
+		mine = d[1]
+		net.c_ready.rpc_id(1, d[5])
 func on_fx(_a: int, _b: int, _c: Vector3) -> void: pass
 func on_snap(d: PackedFloat32Array) -> void:
 	if d[3] == 0 or d[0] < 0: return
@@ -34,7 +36,7 @@ func _physics_process(dt: float) -> void:
 	t += dt
 	for k in 8: # eight times the legal input rate, with an illegal stick magnitude
 		n += 1
-		net.c_input.rpc_id(1, PackedFloat32Array([n, 0, -50.0, atan2(at.x, at.z) + 0.6 * sin(t * 0.5), 9.0, 511 & ~Rules.JUMP & ~Rules.AIM & ~Rules.CROUCH, 99999.0]))
+		net.c_input.rpc_id(1, PackedFloat32Array([n, 0, -50.0, atan2(at.x, at.z) + 0.6 * sin(t * 0.5), 9.0, Rules.BUTTONS & ~Rules.JUMP & ~Rules.AIM & ~Rules.CROUCH, 99999.0]))
 	net.c_input.rpc_id(1, PackedFloat32Array([n + 1, NAN, INF, 0, 0, 0, 0]))
 	net.c_input.rpc_id(1, PackedFloat32Array([1, 2, 3]))
 	if t > 35:

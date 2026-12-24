@@ -3,28 +3,30 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://cse5b6hgrjbp8"
-path="res://.godot/imported/nor_gl.jpg-989489077f96dbc3a6eee0689b4f2433.ctex"
+path.bptc="res://.godot/imported/nor_gl.jpg-989489077f96dbc3a6eee0689b4f2433.bptc.ctex"
+path.astc="res://.godot/imported/nor_gl.jpg-989489077f96dbc3a6eee0689b4f2433.astc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
+"vram_texture": true
 }
 
 [deps]
 
 source_file="res://assets/textures/concrete_wall_008/nor_gl.jpg"
-dest_files=["res://.godot/imported/nor_gl.jpg-989489077f96dbc3a6eee0689b4f2433.ctex"]
+dest_files=["res://.godot/imported/nor_gl.jpg-989489077f96dbc3a6eee0689b4f2433.bptc.ctex", "res://.godot/imported/nor_gl.jpg-989489077f96dbc3a6eee0689b4f2433.astc.ctex"]
 
 [params]
 
-compress/mode=0
-compress/high_quality=false
+compress/mode=2
+compress/high_quality=true
 compress/high_quality_mode=0
 compress/lossy_quality=0.7
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0
 compress/hdr_compression=1
-compress/normal_map=0
+compress/normal_map=2
 compress/channel_pack=0
-mipmaps/generate=false
+mipmaps/generate=true
 mipmaps/limit=-1
 mipmaps/preserve_alpha_test_coverage=false
 mipmaps/alpha_test_threshold=0.5

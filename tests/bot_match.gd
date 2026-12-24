@@ -14,12 +14,12 @@ func _initialize() -> void:
 func _next() -> void:
 	sv.fixed_seed = 100 + left
 	sv.rng.seed = left
-	sv.stats = {"shots": 0, "hits": 0, "max_ms": 0.0, "sum_ms": 0.0, "ticks": 0, "drowned": 0}
+	sv.stats = {"shots": 0, "hits": 0, "max_ms": 0.0, "sum_ms": 0.0, "ticks": 0, "burned": 0, "boom": 0}
 	sv.start_match()
 	for t in [60, 120, 200]: pass
 func _done(w: Pawn) -> void:
 	var alive := sv.pawns.values().filter(func(q): return q.alive).size()
-	print("RESULT alive=%d winner_hp=%.0f shots=%d hits=%d drowned=%d armed=%d tick avg=%.2fms max=%.1fms" % [alive, w.hp, sv.stats.shots, sv.stats.hits, sv.stats.drowned,
+	print("RESULT alive=%d winner_hp=%.0f shots=%d hits=%d burned=%d boom=%d armed=%d tick avg=%.2fms max=%.1fms" % [alive, w.hp, sv.stats.shots, sv.stats.hits, sv.stats.burned, sv.stats.get("boom", 0),
 		sv.pawns.values().filter(func(q): return q.slots[1][0] >= 0).size(), sv.stats.sum_ms / sv.stats.ticks, sv.stats.max_ms])
 	left -= 1
 	sv.running = false

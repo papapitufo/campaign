@@ -1,14 +1,13 @@
 class_name Shots
 extends Node3D
 # Everything a gunshot leaves behind: tracer rounds, muzzle flash and smoke, brass, dust, sparks, splashes, bullet marks.
-# Purely visual. The server decides hits; a round here just flies to the point the server (or the prediction) gave.
-const SPEED := 420.0 # metres per second
+# Purely visual: rounds here fly by the same rules as on the server, but only the server decides hits.
 const GRAVITY := 11.0
 var game: Node
-var rounds: Array = [] # [position, direction, metres left, kind of end, normal]
+var rounds: Array = [] # [position, velocity, metres flown, shooter, pellet?, already whizzed past]
 var bits := {} # batch name -> live particles [position, velocity, age, life, size, growth, colour, gravity, basis, floor]
 var pools := {} # batch name -> MultiMesh
-const CAP := {"streak": 260, "smoke": 160, "flash": 40, "brass": 60, "mark": 90}
+const CAP := {"streak": 340, "smoke": 260, "flash": 40, "brass": 60, "mark": 90}
 
 func _ready() -> void:
 	var streak := BoxMesh.new()
@@ -35,7 +34,7 @@ func _ready() -> void:
 func _soft(core: float) -> GradientTexture2D:
 	var g := Gradient.new()
 	g.offsets = PackedFloat32Array([0.0, core, 1.0])
-	g.colors = PackedColorArray([Color.WHITE, Color(1, 1, 1, 0.6), Color(1, 1, 1, 0)])
+	g.colors = PackedColorArray([Color.WHITE, Color(1, 1, 1, 0.8), Color(1, 1, 1, 0)])
 	var t := GradientTexture2D.new()
 	t.gradient = g
 	t.fill = GradientTexture2D.FILL_RADIAL
@@ -45,7 +44,7 @@ func _soft(core: float) -> GradientTexture2D:
 
 func _card() -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
-	m.albedo_texture = _soft(0.25)
+	m.albedo_texture = _soft(0.5)
 	m.vertex_color_use_as_albedo = true
 	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	m.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
@@ -75,21 +74,68 @@ func _bit(n: String, at: Vector3, vel: Vector3, life: float, size: float, growth
 static func _rand() -> Vector3:
 	return Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1))
 
-# from: muzzle. ends: where each pellet stops. hit: [2 = robot, 1 = solid, 0 = nothing, surface normal] per pellet.
-func shoot(gun: int, from: Vector3, ends: Array, hits: Array, side: Vector3, feet: float, show_flash: bool) -> void:
-	var big: float = [0.7, 1.25, 0.8, 1.1, 1.4][gun]
-	var ahead: Vector3 = (ends[0] - from).normalized()
+# dirs: one per pellet, already including spread. size: how big the flash is. side: brass goes this way.
+func shoot(shooter: int, gun: Dictionary, g: int, from: Vector3, dirs: Array, side: Vector3, feet: float, show_flash: bool) -> void:
+	var big: float = gun.big
+	var ahead: Vector3 = dirs[0]
+	var quiet: bool = gun.loud < 1.0
 	if show_flash:
-		var long: float = [0.22, 0.50, 0.30, 0.42, 0.62][gun]
-		_bit("flash", from, Vector3.ZERO, 0.05, 1.0, 0.0, Color(randf(), 1.0, 0.0, 1.0), 0.0, _along(ahead) * Basis.from_scale(Vector3(long * 0.42, 1.0, long)))
-		_bit("flash", from + ahead * 0.03, Vector3.ZERO, 0.04, 1.0, 0.0, Color(randf(), 0.0, 0.0, 1.0), 0.0, Basis.from_scale(Vector3.ONE * 0.34 * big))
-		for k in 2: _bit("smoke", from + ahead * 0.1, ahead * randf_range(0.6, 1.8) + _rand() * 0.2 + Vector3.UP * 0.25, randf_range(0.35, 0.7), 0.09 * big, 0.55 * big, Color(0.62, 0.60, 0.57, 0.20))
-	if gun != 1 or randf() < 0.9:
-		_bit("brass", from - ahead * [0.2, 0.45, 0.5, 0.7, 0.9][gun], side * randf_range(1.6, 2.6) + Vector3.UP * randf_range(1.2, 2.2), 1.6, [0.8, 1.7, 0.9, 1.3, 1.6][gun], 0.0, Color.WHITE, GRAVITY, Basis.from_euler(_rand() * 3), feet)
-	for i in ends.size():
-		var l := from.distance_to(ends[i])
-		if l < 0.3: continue
-		rounds.append([from, (ends[i] - from) / l, l, hits[i][0], hits[i][1], ends.size() > 1])
+		var long: float = 0.42 * big
+		if not quiet:
+			_bit("flash", from, Vector3.ZERO, 0.05, 1.0, 0.0, Color(randf(), 1.0, 0.0, 1.0), 0.0, _along(ahead) * Basis.from_scale(Vector3(long * 0.42, 1.0, long)))
+			_bit("flash", from + ahead * 0.03, Vector3.ZERO, 0.04, 1.0, 0.0, Color(randf(), 0.0, 0.0, 1.0), 0.0, Basis.from_scale(Vector3.ONE * 0.34 * big))
+		for k in 2: _bit("smoke", from + ahead * 0.1, ahead * randf_range(0.6, 1.8) + _rand() * 0.2 + Vector3.UP * 0.25, randf_range(0.35, 0.7), 0.09 * big, 0.55 * big, Color(0.62, 0.60, 0.57, 0.26))
+	_bit("brass", from - ahead * [0.2, 0.45, 0.5, 0.7, 0.9, 0.3, 0.6][g], side * randf_range(1.6, 2.6) + Vector3.UP * randf_range(1.2, 2.2), 1.6, [0.8, 1.7, 0.9, 1.3, 1.6, 0.7, 1.1][g], 0.0, Color.WHITE, GRAVITY, Basis.from_euler(_rand() * 3), feet)
+	for d: Vector3 in dirs: rounds.append([from, d * gun.speed, 0.0, shooter, dirs.size() > 1, false])
+
+func explode(at: Vector3) -> void:
+	for k in 5: _bit("flash", at + _rand() * 0.6 + Vector3.UP * 0.6, Vector3.ZERO, randf_range(0.08, 0.16), 1.0, 0.0, Color(randf(), 0.0, 0.0, 1.0), 0.0, Basis.from_scale(Vector3.ONE * randf_range(3.0, 5.5)))
+	for k in 26: _bit("smoke", at + _rand() * 0.8, _rand() * 5.0 + Vector3.UP * randf_range(1.0, 5.0), randf_range(1.4, 3.4), 1.3, randf_range(1.2, 2.4), Color(0.24, 0.21, 0.18, 0.85))
+	for k in 60: _bit("streak", at + Vector3.UP * 0.2, (_rand() + Vector3.UP * 0.7).normalized() * randf_range(6.0, 22.0), randf_range(0.25, 0.8), 0.022, 0.0, Color(3.0, 1.5, 0.4, 1.0), GRAVITY)
+	var l := OmniLight3D.new()
+	l.light_color = Color(1.0, 0.62, 0.28)
+	l.omni_range = 22
+	l.light_energy = 16
+	add_child(l)
+	l.global_position = at + Vector3.UP
+	var tw := create_tween()
+	tw.tween_property(l, "light_energy", 0.0, 0.35)
+	tw.tween_callback(l.queue_free)
+
+# One frame of flight. Returns true when the round is finished.
+func _advance(r: Array, dt: float) -> bool:
+	var from: Vector3 = r[0]
+	r[1].y -= Rules.GRAVITY * dt
+	var step: Vector3 = r[1] * dt
+	var long := step.length()
+	var dir := step / long
+	var wall: Dictionary = game.pawn.ray(from, from + step)
+	var reach := long if wall.is_empty() else from.distance_to(wall.position)
+	var kind := 0 if wall.is_empty() else 1
+	var normal: Vector3 = -dir if wall.is_empty() else wall.normal
+	for id in game.others: # a robot in the way gets sparks instead of dust
+		var o: Dictionary = game.others[id]
+		if id == r[3] or o.dead or not o.av.visible: continue
+		var h := Server.hit_test(from, dir, o.pos, o.low)
+		if h[0] > 0 and h[1] < reach + 0.05:
+			reach = h[1]
+			kind = 2
+			normal = -dir
+	var end := from + dir * reach
+	if end.y < Rules.SEA and from.y >= Rules.SEA:
+		end = from + (end - from) * ((from.y - Rules.SEA) / maxf(from.y - end.y, 0.001))
+		kind = 3
+		normal = Vector3.UP
+	r[0] = end
+	r[2] += reach
+	if not r[5] and r[3] != game.mine: # a near miss cracks past the ear
+		var ear: Vector3 = game.cam.global_position
+		var near := Geometry3D.get_closest_point_to_segment(ear, from, end)
+		if near.distance_to(ear) < 3.5 and near.distance_to(from) > 0.01:
+			r[5] = true
+			game.sound_at("whiz%d" % (randi() % 3), near, 4, 30)
+	if kind > 0: _land([end, 0, 0, kind, normal, r[4]])
+	return kind > 0 or r[2] > 450.0
 
 func _land(r: Array) -> void:
 	var at: Vector3 = r[0]
@@ -114,13 +160,7 @@ func _process(dt: float) -> void:
 	if cam == null: return
 	var eye := cam.global_position
 	var thin := tan(deg_to_rad(cam.fov * 0.5)) * 0.0022 # keeps a distant round about a pixel wide
-	for r in rounds.duplicate():
-		var go: float = minf(r[2], SPEED * dt)
-		r[0] += r[1] * go
-		r[2] -= go
-		if r[2] <= 0.01:
-			rounds.erase(r)
-			_land(r)
+	rounds = rounds.filter(func(r): return not _advance(r, dt))
 	for n: String in pools:
 		var mm: MultiMesh = pools[n]
 		var live: Array = bits[n]
@@ -151,10 +191,11 @@ func _process(dt: float) -> void:
 			k += 1
 		if n == "streak":
 			for r in rounds:
+				if r[2] < 1.0: continue
 				if k >= CAP.streak: break
-				var w: float = maxf(0.010, eye.distance_to(r[0]) * thin) * (0.6 if r[5] else 1.0)
-				var long: float = 1.1 if r[5] else 2.6
-				mm.set_instance_transform(k, Transform3D(_along(r[1]) * Basis.from_scale(Vector3(w, w, long)), r[0] - r[1] * long * 0.5))
+				var w: float = maxf(0.010, eye.distance_to(r[0]) * thin) * (0.6 if r[4] else 1.0)
+				var long: float = 1.1 if r[4] else 2.6
+				mm.set_instance_transform(k, Transform3D(_along(r[1]) * Basis.from_scale(Vector3(w, w, long)), r[0] - r[1].normalized() * long * 0.5))
 				mm.set_instance_color(k, Color(1.9, 1.35, 0.75, 0.75))
 				k += 1
 		mm.visible_instance_count = k

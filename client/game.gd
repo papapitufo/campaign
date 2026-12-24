@@ -7,6 +7,7 @@ var controls := Controls.new()
 var hud := Hud.new()
 var cam := Camera3D.new()
 var arena: Arena
+var zone: Zone
 var scenery: Scenery
 var pawn: Pawn
 var mine := 0
@@ -38,13 +39,17 @@ var watch := 0
 var paused := false
 var av: Avatar
 var zoom := 0.0
-var last_rise := false
+var last_closing := false
+var burn := 0.0 # metres past the wall
+var hiss := AudioStreamPlayer.new()
 var shots := Shots.new()
 var scoped := false
 var power := 0.0 # scope magnification
 var zoom_step := 0
 var reach := 0.0 # range finder, metres
 var bank := 0.0
+var shake := 0.0
+var cans: Array = [] # [node, velocity, fuse, kind]
 # test hooks
 var auto := false
 var lag := 0.0
@@ -69,6 +74,10 @@ func _ready() -> void:
 	amb.volume_db = -14
 	add_child(amb)
 	amb.play()
+	hiss.stream = Sounds.bank["front"]
+	hiss.volume_db = -60
+	add_child(hiss)
+	hiss.play()
 
 func clock() -> float: return Time.get_ticks_usec() / 1e6
 
@@ -92,14 +101,33 @@ func on_event(kind: String, d: Array) -> void:
 			play("hurt")
 			controls.rumble(0.5, 0.7, 0.18)
 		"kill":
-			var gun: String = Rules.GUNS[d[2]].name if d[2] >= 0 else ""
-			hud.feed.append(["%s  >  %s   (%s)" % [names.get(d[0], "?"), names.get(d[1], "?"), gun] if d[0] != 0 else "The tide took %s" % names.get(d[1], "?"), 6.0])
+			var gun: String = "Frag" if d[2] == 100 else (Rules.GUNS[d[2]].name if d[2] >= 0 else "")
+			hud.feed.append(["%s  >  %s   (%s)" % [names.get(d[0], "?"), names.get(d[1], "?"), gun] if d[0] != 0 else "The Front took %s" % names.get(d[1], "?"), 6.0])
 			if d[1] == mine:
 				hud.say("You placed #%d" % d[4], 5)
 				watch = d[0]
 			elif d[0] == mine: hud.say("%s is out" % names.get(d[1], "?"), 1.6)
 			if others.has(d[1]): others[d[1]].dead = true
 			if watch == d[1]: watch = d[0]
+		"report": hud.report = d
+		"can":
+			if d[0] != mine: _can(d[1], d[2], d[3])
+			sound_at("throw", d[2], 6, 40)
+		"boom":
+			for c in cans.duplicate():
+				if c[0].position.distance_to(d[1]) < 4.0 and c[3] == d[0]:
+					c[0].queue_free()
+					cans.erase(c)
+					break
+			if d[0] == 0:
+				shots.explode(d[1])
+				sound_at("boom", d[1], 30, 320)
+				var near := clampf(1.0 - cam.global_position.distance_to(d[1]) / 25.0, 0, 1)
+				shake = maxf(shake, near)
+				if near > 0.1: controls.rumble(near, near, 0.35)
+			else:
+				scenery.cloud(d[1])
+				sound_at("fizz", d[1], 9, 70)
 		"end":
 			hud.say("LAST ONE RUNNING" if d[0] == mine else "%s wins" % names.get(d[0], "?"), 9)
 			if d[0] == mine: play("horn")
@@ -119,6 +147,9 @@ func _begin(d: Array) -> void:
 	fired.clear()
 	shots.rounds.clear()
 	for n in shots.bits: shots.bits[n].clear()
+	for c in cans: c[0].queue_free()
+	cans.clear()
+	hud.report = []
 	scoped = false
 	own = {}
 	snap = PackedFloat32Array()
@@ -127,6 +158,7 @@ func _begin(d: Array) -> void:
 	arena = Arena.new()
 	add_child(arena)
 	arena.build(d[0])
+	zone = Zone.new(d[0], arena)
 	scenery = Scenery.new()
 	add_child(scenery)
 	scenery.build(arena, quality)
@@ -140,8 +172,9 @@ func _begin(d: Array) -> void:
 		names[w[0]] = w[1]
 		var a := Avatar.new()
 		add_child(a)
-		a.setup(w[2], w[0])
+		a.setup(w[2], w[0], w[3])
 		a.visible = false
+		a.stepped.connect(_step.bind(a, w[0] == mine))
 		if w[0] == mine: av = a
 		else: others[w[0]] = {"av": a, "buf": [], "dead": false, "pos": Vector3.ZERO, "vel": Vector3.ZERO, "low": false, "gone": 0.0}
 	if mine == 0: av = null
@@ -150,6 +183,7 @@ func _begin(d: Array) -> void:
 	print("LOADED world %d ms, players+loot %d ms" % [t_built - t_start, Time.get_ticks_msec() - t_built])
 	yaw = INF
 	pitch = -0.2
+	if lag < 1000 and multiplayer.multiplayer_peer is ENetMultiplayerPeer: net.c_ready.rpc_id(1, round_no)
 
 func _add_loot(k: int, type: int, at: Vector3) -> void:
 	var n := Node3D.new()
@@ -161,18 +195,8 @@ func _add_loot(k: int, type: int, at: Vector3) -> void:
 		m.position.y = 0.45
 		n.add_child(m)
 	else:
-		glow = {Rules.AMMO: Color(0.9, 0.35, 0.15), Rules.BALM: Color(0.3, 0.9, 0.4), Rules.PLATE: Color(0.3, 0.75, 1.0)}[type]
-		var mi := MeshInstance3D.new()
-		var bm := BoxMesh.new()
-		bm.size = {Rules.AMMO: Vector3(0.4, 0.22, 0.25), Rules.BALM: Vector3(0.18, 0.3, 0.18), Rules.PLATE: Vector3(0.4, 0.45, 0.08)}[type]
-		mi.mesh = bm
-		mi.position.y = 0.25
-		var bmat := StandardMaterial3D.new()
-		bmat.albedo_color = glow * 0.6
-		bmat.metallic = 0.4
-		bmat.roughness = 0.4
-		mi.material_override = bmat
-		n.add_child(mi)
+		glow = {Rules.AMMO: Color(0.9, 0.35, 0.15), Rules.BALM: Color(0.3, 0.9, 0.4), Rules.PLATE: Color(0.3, 0.75, 1.0), Rules.FRAGS: Color(1.0, 0.2, 0.1), Rules.SMOKES: Color(0.8, 0.8, 0.85)}.get(type, Color(0.85, 0.5, 1.0))
+		n.add_child(Loot.model(type))
 	var disc := MeshInstance3D.new()
 	var t := TorusMesh.new()
 	t.inner_radius = 0.42
@@ -197,7 +221,7 @@ func on_snap(d: PackedFloat32Array) -> void:
 	else: _take_snap(d)
 
 func _take_snap(d: PackedFloat32Array) -> void:
-	if pawn == null or d.size() < 25 or int(d[2]) / 100 != round_no: return
+	if pawn == null or d.size() < 29 or int(d[2]) / 100 != round_no: return
 	stats.snaps += 1
 	var est := d[0] - clock()
 	if not synced or absf(est - offset) > 0.4: offset = est
@@ -207,12 +231,13 @@ func _take_snap(d: PackedFloat32Array) -> void:
 	alive_count = int(d[2]) % 100
 	snap = d
 	var g := 16 if d[15] == 0 else 19
-	own = {"alive": d[3] > 0, "hp": d[12], "armor": d[13], "balms": int(d[14]), "gun": maxi(0, int(d[g])), "mag": int(d[g + 1]), "res": int(d[g + 2]), "reload_left": d[22], "heal_left": d[23], "kills": int(d[24])}
+	own = {"alive": d[3] > 0, "hp": d[12], "armor": d[13], "balms": int(d[14]), "gun": maxi(0, int(d[g])), "mag": int(d[g + 1]), "res": int(d[g + 2]), "reload_left": d[22], "heal_left": d[23], "kills": int(d[24]), "fits": int(d[25 if d[15] == 0 else 26]), "frags": int(d[27]), "smokes": int(d[28])}
+	own.stat = Rules.tuned(own.gun, own.fits)
 	if is_inf(yaw):
 		pawn.position = Vector3(d[4], d[5], d[6])
 		prev_pos = pawn.position
 		yaw = atan2(d[4], d[6]) # face the middle of the map
-	for k in range(25, d.size(), 8):
+	for k in range(29, d.size(), 8):
 		var o = others.get(int(d[k]))
 		if o == null: continue
 		o.buf.append([d[0], Vector3(d[k + 1], d[k + 2], d[k + 3]), d[k + 4], d[k + 5], int(d[k + 6]), int(d[k + 7])])
@@ -241,7 +266,7 @@ func _reconcile() -> void:
 	pawn.gliding = d[11] > 0
 	pawn.prev = acked
 	for i in pending:
-		pawn.step(i, Rules.sea(now))
+		pawn.step(i)
 		pawn.prev = int(i[5])
 		trace[int(i[0])] = pawn.position
 	var jump := before - pawn.position
@@ -258,6 +283,15 @@ func _physics_process(dt: float) -> void:
 	cool = maxf(0, cool - dt)
 	bloom = move_toward(bloom, 0, dt * 3)
 	if now < 0 or not own.get("alive", false): return
+	for c in cans.duplicate():
+		var n := Rules.lob(pawn, c[0].position, c[1], dt)
+		c[0].position = n[0]
+		c[1] = n[1]
+		c[0].rotate_x(n[1].length() * dt)
+		c[2] -= dt
+		if c[2] < -1.0:
+			c[0].queue_free()
+			cans.erase(c)
 	near_gun = 0
 	var near := 2.4
 	for k in loot:
@@ -271,7 +305,7 @@ func _physics_process(dt: float) -> void:
 	var i := PackedFloat32Array([seq, c[0].x, c[0].y, yaw, pitch, c[1], now - DELAY])
 	prev_pos = pawn.position
 	var was_gliding := pawn.gliding
-	pawn.step(i, Rules.sea(now))
+	pawn.step(i)
 	if was_gliding and not pawn.gliding: controls.rumble(0.3, 0.5, 0.15)
 	_fire(int(c[1]), int(c[1]) & ~pawn.prev)
 	pawn.prev = int(c[1])
@@ -289,7 +323,11 @@ func shown_mag() -> int:
 
 func _fire(b: int, pressed: int) -> void:
 	if pawn.gliding: return
-	var gun: Dictionary = Rules.GUNS[own.gun]
+	var gun: Dictionary = own.stat
+	if pressed & (Rules.FRAG if own.frags > 0 else 0) or pressed & (Rules.SMOKE if own.smokes > 0 else 0):
+		var kind := 0 if pressed & Rules.FRAG and own.frags > 0 else 1
+		_can(kind, pawn.eye() + Basis(Vector3.UP, yaw) * Vector3(-0.25, 0.1, -0.2), Rules.forward(yaw, clampf(pitch + 0.22, -1.2, 1.3)) * 17.0 + pawn.velocity * 0.5)
+		cool = 0.6
 	if pressed & Rules.SWAP: cool = 0.35
 	if pressed & Rules.RELOAD and own.mag < gun.mag and own.res > 0: play("reload")
 	if not ((b if gun.auto else pressed) & Rules.FIRE) or cool > 0 or own.reload_left > 0: return
@@ -304,51 +342,48 @@ func _fire(b: int, pressed: int) -> void:
 	kick += deg_to_rad(jolt)
 	yaw += deg_to_rad(randf_range(-0.3, 0.3) * jolt)
 	controls.rumble(0.25 + gun.kick * 0.1, clampf(gun.kick * 0.22, 0.1, 1.0), 0.06 + gun.kick * 0.03)
-	play("g%d" % own.gun, -5)
-	var from := pawn.aim_origin()
-	var dir := Rules.forward(yaw, pitch)
-	var hit := pawn.ray(from, from + dir * 300)
-	if av: _show_shot(av, own.gun, hit.position if not hit.is_empty() else from + dir * 300, true)
+	play("g%d" % own.gun if gun.loud == 1.0 else "quiet", -5)
+	if av: _show_shot(mine, av, own.gun + own.fits * 16, Rules.forward(yaw, pitch))
 
-func on_fx(pid: int, gun: int, to: Vector3) -> void:
+func on_fx(pid: int, gun: int, dir: Vector3) -> void:
 	if pid == mine or not others.has(pid): return
 	var o: Dictionary = others[pid]
 	if not o.av.visible: return
-	_show_shot(o.av, gun, to)
-	sound_at("g%d" % gun, o.pos + Vector3.UP, 22, 280)
+	_show_shot(pid, o.av, gun, dir)
+	var loud: float = Rules.tuned(gun % 16, gun / 16).loud
+	sound_at("g%d" % (gun % 16) if loud == 1.0 else "quiet", o.pos + Vector3.UP, 22 * loud, 280 * loud)
 
-# Draws one shot. The server sends a single end point, so shotgun pellets are scattered around it here.
-func _show_shot(a: Avatar, gun: int, to: Vector3, own_shot := false) -> void:
+# Draws one shot from the muzzle, steered onto the line the server uses.
+func _show_shot(pid: int, a: Avatar, g: int, dir: Vector3) -> void:
 	a.fired()
+	var gun := Rules.tuned(g % 16, g / 16)
+	var eye: Vector3 = pawn.aim_origin() if pid == mine else (others[pid].pos as Vector3) + Vector3(0, 1.15 if others[pid].low else 1.6, 0)
+	var wall := pawn.ray(eye, eye + dir * 60.0)
+	var aim_at: Vector3 = eye + dir * 60.0 if wall.is_empty() else wall.position
 	var from := a.muzzle.global_position
-	var l := from.distance_to(to)
-	var ends := []
-	var hits := []
-	for k in Rules.GUNS[gun].pellets:
-		var dir := (to - from) / maxf(l, 0.01)
-		if k > 0: dir = (dir + Vector3(randfn(0, 1), randfn(0, 1), randfn(0, 1)) * deg_to_rad(Rules.GUNS[gun].hip) * 0.45).normalized()
-		var end := to if k == 0 else from + dir * 60.0
-		var res := [0, -dir]
-		var wall := pawn.ray(from + dir * 0.05, end + dir * (0.6 if k == 0 else 0.0))
-		if not wall.is_empty():
-			end = wall.position
-			res = [1, wall.normal]
-		var best := from.distance_to(end) + 0.3
-		for id in others: # a robot in the way gets sparks instead of dust
-			var o: Dictionary = others[id]
-			if o.dead or not o.av.visible or o.av == a: continue
-			var h := Server.hit_test(from, dir, o.pos, o.low)
-			if h[0] > 0 and h[1] < best:
-				best = h[1]
-				end = from + dir * h[1]
-				res = [2, -dir]
-		var sea := Rules.sea(now)
-		if end.y < sea and from.y > sea:
-			end = from + (end - from) * ((from.y - sea) / (from.y - end.y))
-			res = [3, Vector3.UP]
-		ends.append(end)
-		hits.append(res)
-	shots.shoot(gun, from, ends, hits, a.global_basis.x, a.position.y, not (own_shot and scoped))
+	if from.distance_to(aim_at) < 1.5: from = eye
+	var dirs := [(aim_at - from).normalized()]
+	for k in gun.pellets - 1: dirs.append((dirs[0] + Vector3(randfn(0, 1), randfn(0, 1), randfn(0, 1)) * deg_to_rad(gun.hip) * 0.45).normalized())
+	shots.shoot(pid, gun, g % 16, from, dirs, a.global_basis.x, a.position.y, not (pid == mine and scoped))
+
+func _can(kind: int, from: Vector3, vel: Vector3) -> void:
+	var m := Loot.model(Rules.FRAGS + kind)
+	add_child(m)
+	m.position = from
+	cans.append([m, vel, Rules.FUSE, kind])
+
+func _step(pace: float, low: bool, a: Avatar, own_feet: bool) -> void:
+	if not a.visible or cam.global_position.distance_to(a.global_position) > 38.0: return
+	var s := AudioStreamPlayer3D.new()
+	s.stream = Sounds.bank["step"]
+	s.pitch_scale = [0.92, 1.18, 0.70][a.kind]
+	s.volume_db = -26.0 + minf(pace, 7.2) * 1.7 - (14.0 if low else 0.0) - (7.0 if own_feet else 0.0) + [0, -2, 3][a.kind]
+	s.unit_size = 7
+	s.max_distance = 38
+	add_child(s)
+	s.global_position = a.global_position
+	s.finished.connect(s.queue_free)
+	s.play()
 
 func tick_sound(at: Vector3, metal: bool) -> void:
 	if cam.global_position.distance_to(at) > 45: return
@@ -377,7 +412,7 @@ func focus_pos() -> Vector3:
 	if own.get("alive", false) or not others.has(watch): return pawn.position
 	return others[watch].pos
 
-func watch_name() -> String: return names.get(watch, "the tide")
+func watch_name() -> String: return names.get(watch, "the field")
 
 func _unhandled_input(e: InputEvent) -> void:
 	if e is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
@@ -389,12 +424,14 @@ func _process(dt: float) -> void:
 	while not outbox.is_empty() and outbox[0][0] <= clock(): net.c_input.rpc_id(1, outbox.pop_front()[1])
 	if pawn == null or not synced or is_inf(yaw): return
 	now = clock() + offset
-	scenery.set_sea(Rules.sea(now))
-	var rising: bool = Rules.forecast(now)[1]
-	if rising and not last_rise and now > 0:
+	var closing: bool = zone.status(now)[2]
+	scenery.set_front(zone.ring(now), closing)
+	if closing and not last_closing and now > 0:
 		play("horn")
-		hud.say("The tide is coming in", 3)
-	last_rise = rising
+		hud.say("The Front is advancing", 3)
+	last_closing = closing
+	burn = zone.outside(cam.global_position, now) if now > 0 else -1.0
+	hiss.volume_db = lerpf(-46.0, -9.0, clampf(1.0 + burn / 25.0, 0, 1))
 	_others(dt)
 	var alive: bool = own.get("alive", false)
 	var aiming := pawn.aiming and alive
@@ -405,7 +442,7 @@ func _process(dt: float) -> void:
 		av.visible = now > -4.5 and not scoped
 		av.position = at
 		av.rotation.z = -bank * 0.45 if pawn.gliding else 0.0
-		av.show_state(pawn.velocity, yaw, pitch, pawn.grounded, pawn.gliding, pawn.crouched, own.get("gun", 0), alive, Rules.sea(now) - at.y, dt)
+		av.show_state(pawn.velocity, yaw, pitch, pawn.grounded, pawn.gliding, pawn.crouched, own.get("gun", 0) + own.get("fits", 0) * 16, alive, Rules.SEA - at.y, dt)
 	_camera(dt, at, alive, aiming)
 
 func _others(dt: float) -> void:
@@ -431,7 +468,7 @@ func _others(dt: float) -> void:
 		o.low = q[4] & 4 != 0
 		a.visible = true
 		a.position = o.pos
-		a.show_state(o.vel, lerp_angle(p[2], q[2], f), lerpf(p[3], q[3], f), q[4] & 1 != 0, q[4] & 2 != 0, o.low, q[5], true, Rules.sea(now) - o.pos.y, dt)
+		a.show_state(o.vel, lerp_angle(p[2], q[2], f), lerpf(p[3], q[3], f), q[4] & 1 != 0, q[4] & 2 != 0, o.low, q[5], true, Rules.SEA - o.pos.y, dt)
 
 func _aim(dt: float, aiming: bool) -> void:
 	var from := pawn.eye()
@@ -472,7 +509,7 @@ func _aim(dt: float, aiming: bool) -> void:
 
 func _camera(dt: float, at: Vector3, alive: bool, aiming: bool) -> void:
 	zoom = move_toward(zoom, 1.0 if aiming else 0.0, dt * 6)
-	var glass: Array = Rules.GUNS[own.get("gun", 0)].get("scope", [])
+	var glass: Array = (own.get("stat", {}) as Dictionary).get("scope", [])
 	if glass.is_empty() or not aiming: zoom_step = 0
 	elif controls.zoom_pressed(): zoom_step = (zoom_step + 1) % glass.size()
 	var through := not glass.is_empty() and aiming and zoom > 0.75
@@ -499,8 +536,10 @@ func _camera(dt: float, at: Vector3, alive: bool, aiming: bool) -> void:
 	var goal := piv - f * back
 	var hit := pawn.ray(piv, goal - f * 0.25)
 	if not hit.is_empty(): goal = piv - f * maxf(0.15, piv.distance_to(hit.position) - 0.25)
-	goal.y = maxf(goal.y, Rules.sea(now) + 0.35)
+	goal.y = maxf(goal.y, Rules.SEA + 0.35)
 	cam.look_at_from_position(goal, goal + f)
+	shake = move_toward(shake, 0, dt * 2.2)
+	if shake > 0: cam.rotate_object_local(Vector3(randf() - 0.5, randf() - 0.5, randf() - 0.5).normalized(), shake * shake * 0.05)
 	if pawn.gliding and alive: cam.rotate_object_local(Vector3.BACK, -bank * 0.10)
 	reach = 0.0
 	if scoped:

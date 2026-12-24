@@ -1,10 +1,11 @@
 shader_type canvas_item;
-uniform float sea = 0.0;
-uniform float goal = 0.0;
+uniform vec3 ring = vec3(0.5, 0.5, 2.0); // the Front, in map units
+uniform float line = 0.0; // 1 = draw height rings (full map)
 void fragment() {
-	float h = texture(TEXTURE, UV).r;
-	vec3 land = mix(vec3(0.42, 0.36, 0.27), vec3(0.95, 0.88, 0.70), clamp(h / 17.0, 0.0, 1.0));
-	vec3 c = h < goal ? mix(land, vec3(0.85, 0.35, 0.15), 0.40) : land;
-	if (h < sea) c = mix(vec3(0.05, 0.24, 0.30), vec3(0.01, 0.10, 0.15), clamp((sea - h) / 5.0, 0.0, 1.0));
-	COLOR = vec4(c, 0.88);
+	float h = texture(TEXTURE, UV).r; vec2 e = TEXTURE_PIXEL_SIZE;
+	float slope = texture(TEXTURE, UV + vec2(e.x, 0.0)).r - texture(TEXTURE, UV - vec2(e.x, 0.0)).r + texture(TEXTURE, UV + vec2(0.0, e.y)).r - texture(TEXTURE, UV - vec2(0.0, e.y)).r;
+	vec3 c = mix(vec3(0.27, 0.27, 0.24), vec3(0.68, 0.65, 0.55), clamp(h / 17.0, 0.0, 1.0)) * clamp(1.0 + slope * 0.28, 0.5, 1.5);
+	if (h < 0.0) c = mix(vec3(0.07, 0.17, 0.20), vec3(0.03, 0.08, 0.11), clamp(-h / 3.0, 0.0, 1.0));
+	if (distance(UV, ring.xy) > ring.z) c = mix(c, vec3(0.75, 0.16, 0.05), 0.45);
+	COLOR = vec4(c, 0.9);
 }

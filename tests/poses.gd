@@ -10,8 +10,10 @@ func _ready() -> void:
 	var g := Kit.node(self, PlaneMesh.new()); g.scale = Vector3(30, 1, 30); g.material_override = Kit.shell(Color(0.20, 0.20, 0.21), 0.8, 0.0)
 	# name, velocity, tilt, grounded, gliding, low, gun, alive, seconds
 	var list := [["stand", Vector3.ZERO, 0.0, true, false, false, 2, true, 2.0], ["pistol", Vector3.ZERO, 0.15, true, false, false, 0, true, 2.0], ["walk", Vector3(0, 0, -4.6), 0.0, true, false, false, 1, true, 2.1], ["sprint", Vector3(0, 0, -7.2), 0.0, true, false, false, 2, true, 2.13], ["strafe", Vector3(4.6, 0, 0), -0.2, true, false, false, 3, true, 2.2], ["crouch", Vector3.ZERO, 0.0, true, false, true, 4, true, 2.0], ["jump", Vector3(0, 3, -4), 0.0, false, false, false, 2, true, 1.0], ["glide", Vector3(0, -8, -9), 0.0, false, true, false, -1, true, 2.0], ["dead", Vector3.ZERO, 0.0, true, false, false, -1, false, 2.0]]
+	var kind := -1
+	for a in OS.get_cmdline_user_args(): if a.begins_with("body="): kind = int(a.trim_prefix("body="))
 	for i in list.size():
-		var q: Array = list[i]; var a := Avatar.new(); add_child(a); a.setup(i, i + 1); a.position = Vector3((i % 5 - 2) * 1.7, 0, (i / 5) * -3.4)
+		var q: Array = list[i]; var a := Avatar.new(); add_child(a); a.setup(i if kind < 0 else kind, i + 1); a.position = Vector3((i % 5 - 2) * 1.7, 0, (i / 5) * -3.4)
 		for s in int(q[8] * 60): a.show_state(q[1], PI, q[2], q[3], q[4], q[5], q[6], q[7], 0, 1 / 60.0)
 		var h: Vector3 = a.to_local(a.part.head.global_transform * Vector3(0, 0.110, 0))
 		var gap := {}

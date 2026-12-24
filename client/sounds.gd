@@ -1,5 +1,5 @@
 class_name Sounds
-# All audio is synthesised here; there are no sound files.
+# Guns and footsteps are CC0 recordings (see ASSETS.md); everything else is synthesised here.
 static var bank := {}
 
 static func make(seconds: float, f: Callable, loop := false, rate := 22050) -> AudioStreamWAV:
@@ -16,27 +16,30 @@ static func make(seconds: float, f: Callable, loop := false, rate := 22050) -> A
 		w.loop_end = n
 	return w
 
-# A powder shot: sharp crack, low chest thump, then the report rolling away between the buildings.
-static func shot(len: float, thump: float, bright: float, tail: float) -> AudioStreamWAV:
-	var st := [0.0, 0.0, 0.0]
-	return make(len, func(t):
-		var n := randf_range(-1, 1)
-		st[0] = lerpf(st[0], n, 0.10 + bright * exp(-t * 28.0)) # blast, dulling fast
-		st[1] = lerpf(st[1], n, 0.045) # rumble
-		st[2] = lerpf(st[2], st[1], 0.35)
-		var crack := n * exp(-t * 240.0) * 0.75
-		var blast: float = st[0] * exp(-t * 26.0) * 1.5
-		var boom := sin(TAU * (thump * t + thump * 0.045 * (1.0 - exp(-t * 28.0)))) * exp(-t * 19.0) * 0.8
-		var roll: float = st[2] * tail * (exp(-t * 5.0 / len) + 0.45 * exp(-absf(t - 0.13) * 22.0)) * 2.4
-		return tanh((crack + blast + boom + roll) * 1.5) * 0.9 * clampf((len - t) * 12.0, 0, 1), false, 44100)
+static func pick(prefix: String, n: int, vary := 1.05) -> AudioStreamRandomizer: # one of several recordings each time
+	var r := AudioStreamRandomizer.new()
+	for i in n: r.add_stream(i, load("res://assets/sounds/%s_%d.wav" % [prefix, i]))
+	r.random_pitch = vary
+	r.random_volume_offset_db = 1.0
+	return r
 
 static func load_all() -> void:
 	if not bank.is_empty(): return
-	bank["g0"] = shot(0.45, 105, 0.70, 0.5)
-	bank["g1"] = shot(0.9, 58, 0.45, 1.0)
-	bank["g2"] = shot(0.32, 120, 0.65, 0.45)
-	bank["g3"] = shot(1.0, 80, 0.75, 1.1)
-	bank["g4"] = shot(1.5, 56, 0.70, 1.5)
+	for g in Rules.GUNS.size(): bank["g%d" % g] = pick("g%d" % g, 3)
+	bank["quiet"] = load("res://assets/sounds/quiet.wav")
+	bank["step"] = pick("step", 8, 1.12)
+	var lp := [0.0, 0.0]
+	bank["boom"] = make(2.4, func(t):
+		var n := randf_range(-1, 1)
+		lp[0] = lerpf(lp[0], n, 0.03 + 0.7 * exp(-t * 16.0))
+		lp[1] = lerpf(lp[1], n, 0.02)
+		return tanh((n * exp(-t * 90.0) + lp[0] * exp(-t * 5.5) * 2.4 + sin(TAU * (34.0 * t + 2.2 * (1.0 - exp(-t * 14.0)))) * exp(-t * 4.0) * 1.1 + lp[1] * exp(-t * 1.6) * 2.6) * 1.6) * 0.95 * clampf((2.4 - t) * 3.0, 0, 1), false, 44100)
+	bank["fizz"] = make(2.6, func(t): return randf_range(-1, 1) * (1.0 - exp(-t * 30.0)) * exp(-t * 1.3) * 0.4)
+	bank["throw"] = make(0.16, func(t): return (sin(TAU * 1900 * t) * exp(-t * 60.0) + randf_range(-1, 1) * exp(-t * 28.0) * 0.4) * 0.4)
+	for k in 3: # supersonic crack and tearing air of a near miss
+		bank["whiz%d" % k] = make(0.22, func(t):
+			lp[0] = lerpf(lp[0], randf_range(-1, 1), 0.55 - t * 1.8)
+			return randf_range(-1, 1) * exp(-t * 420.0) * 0.8 + (lp[0] * 0.8 + sin(TAU * ((2400.0 + k * 300.0) * t - 3600.0 * t * t)) * 0.16) * exp(-absf(t - 0.05) * 26.0) * 0.8, false, 44100)
 	bank["thud"] = make(0.12, func(t): return randf_range(-1, 1) * exp(-t * 60) * 0.5 + sin(TAU * 170 * t) * exp(-t * 45) * 0.3)
 	bank["ping"] = make(0.25, func(t): return (sin(TAU * 2310 * t) + 0.6 * sin(TAU * 3570 * t)) * exp(-t * 26) * 0.25 + randf_range(-1, 1) * exp(-t * 130) * 0.4)
 	bank["hit"] = make(0.06, func(t): return sin(TAU * 1500 * t) * exp(-t * 60) * 0.5)
@@ -47,6 +50,12 @@ static func load_all() -> void:
 	bank["reload"] = make(0.5, func(t): return randf_range(-1, 1) * (exp(-t * 70) + (exp(-(t - 0.33) * 80) if t > 0.33 else 0.0)) * 0.4)
 	bank["empty"] = make(0.05, func(t): return randf_range(-1, 1) * exp(-t * 130) * 0.4)
 	bank["horn"] = make(2.4, func(t): return (sin(TAU * 98 * t) + 0.5 * sin(TAU * 147 * t) + 0.3 * sin(TAU * 196.5 * t)) * minf(t * 4, 1) * clampf((2.4 - t) * 1.5, 0, 1) * 0.3)
+	var f := [0.0, 0.0]
+	bank["front"] = make(4.0, func(t): # static and a low electrical hum
+		f[0] = lerpf(f[0], randf_range(-1, 1), 0.35)
+		if randf() < 0.0012: f[1] = randf_range(0.4, 1.0)
+		f[1] *= 0.985
+		return f[0] * 0.28 + randf_range(-1, 1) * f[1] * 0.6 + (sin(TAU * 60 * t) + 0.5 * sin(TAU * 119.5 * t)) * 0.13, true)
 	var s := [0.0]
 	bank["sea"] = make(6.0, func(t):
 		s[0] = lerpf(s[0], randf_range(-1, 1), 0.05)

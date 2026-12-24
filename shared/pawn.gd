@@ -18,7 +18,14 @@ var hp := 100.0
 var armor := 0.0
 var balms := 1
 var slot := 0
-var slots := [[0, 12, 48], [-1, 0, 0]] # [gun, magazine, reserve]
+var slots := [[0, 12, 48, 0], [-1, 0, 0, 0]] # [gun, magazine, reserve, attachments]
+var frags := 0
+var smokes := 0
+var dealt := 0.0 # damage, shots, hits: for the summary
+var shots := 0
+var landed := 0
+var died_at := 0.0
+var paint := 0
 var cool := 0.0
 var reload_left := 0.0
 var heal_left := 0.0
@@ -43,7 +50,7 @@ func _init() -> void:
 	floor_max_angle = deg_to_rad(52)
 	floor_snap_length = 0.35
 
-func step(i: PackedFloat32Array, sea: float) -> void:
+func step(i: PackedFloat32Array) -> void:
 	var b := int(i[5])
 	yaw = i[3]
 	pitch = i[4]
@@ -65,7 +72,7 @@ func step(i: PackedFloat32Array, sea: float) -> void:
 		if crouched: speed = 2.5
 		elif aiming: speed = 3.1
 		elif b & Rules.SPRINT and i[2] < -0.3: speed = 7.2
-		var depth := sea - position.y
+		var depth := Rules.SEA - position.y
 		speed *= lerpf(1.0, 0.5, clampf(depth / 1.3, 0, 1))
 		var acc := (48.0 if grounded else 11.0) * Rules.DT
 		var flat := Vector2(velocity.x, velocity.z).move_toward(Vector2(dir.x, dir.z) * speed, acc)
@@ -81,7 +88,7 @@ func step(i: PackedFloat32Array, sea: float) -> void:
 	position.x = clampf(position.x, -Rules.HALF + 4, Rules.HALF - 4)
 	position.z = clampf(position.z, -Rules.HALF + 4, Rules.HALF - 4)
 	grounded = is_on_floor()
-	if gliding and (grounded or position.y < sea - 0.4): gliding = false
+	if gliding and (grounded or position.y < Rules.SEA - 0.4): gliding = false
 
 func eye() -> Vector3:
 	return position + Vector3(0, 1.15 if crouched else 1.6, 0)

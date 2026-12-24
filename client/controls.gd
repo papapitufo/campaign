@@ -5,6 +5,9 @@ extends RefCounted
 # Y swap, L3 sprint, R3 scope zoom, D-pad up heal, Menu pause. Gliding: left stick turns, right stick dives.
 var sens := 1.0
 var invert := false
+var body := 0
+var paint := 0
+var title := "You"
 var using_pad := false
 var sprint_on := false
 var crouch_on := false
@@ -16,10 +19,16 @@ func _init() -> void:
 	if cfg.load("user://settings.cfg") == OK:
 		sens = cfg.get_value("look", "sens", 1.0)
 		invert = cfg.get_value("look", "invert", false)
+		body = cfg.get_value("robot", "body", 0)
+		paint = cfg.get_value("robot", "paint", 0)
+		title = cfg.get_value("robot", "name", "You")
 
 func save() -> void:
 	cfg.set_value("look", "sens", sens)
 	cfg.set_value("look", "invert", invert)
+	cfg.set_value("robot", "body", body)
+	cfg.set_value("robot", "paint", paint)
+	cfg.set_value("robot", "name", title)
 	cfg.save("user://settings.cfg")
 
 func pads() -> Array:
@@ -94,6 +103,8 @@ func sample(near_gun: bool) -> Array:
 	if key(KEY_R): b |= Rules.RELOAD
 	if button(JOY_BUTTON_Y) or key(KEY_Q): b |= Rules.SWAP
 	if button(JOY_BUTTON_DPAD_UP) or key(KEY_H): b |= Rules.HEAL
+	if button(JOY_BUTTON_RIGHT_SHOULDER) or key(KEY_G): b |= Rules.FRAG
+	if button(JOY_BUTTON_LEFT_SHOULDER) or key(KEY_F): b |= Rules.SMOKE
 	return [m, b]
 
 func rumble(weak: float, strong: float, secs: float) -> void:

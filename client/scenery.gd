@@ -4,18 +4,15 @@ extends Node3D
 var arena: Arena
 var ground: ShaderMaterial
 var sea: MeshInstance3D
+var front: MeshInstance3D
 var env := Environment.new()
 var map_image: ImageTexture
+var trim_far := 150.0
 var heaps := {} # material key -> [mesh, material, transforms], drawn as one batch each
 static var cache := {}
 
-static func tex(path: String) -> ImageTexture:
-	if not cache.has(path):
-		var img: Image = (load(path) as Texture2D).get_image()
-		if img.is_compressed(): img.decompress()
-		img.generate_mipmaps()
-		cache[path] = ImageTexture.create_from_image(img)
-	return cache[path]
+static func tex(path: String) -> Texture2D: # imported compressed, with mipmaps
+	return load(path)
 
 static func noise() -> NoiseTexture2D:
 	if not cache.has("noise"):
@@ -31,12 +28,15 @@ static func noise() -> NoiseTexture2D:
 
 func build(a: Arena, quality: int) -> void:
 	arena = a
+	trim_far = [90.0, 130.0, 190.0][quality]
 	_light(quality)
 	_land()
 	_props()
 	_masts()
 	_district(quality)
+	_landmarks(quality)
 	_skyline()
+	_front()
 	_flush()
 	_kelp([900, 1700, 3600][quality])
 
@@ -50,7 +50,7 @@ func _light(q: int) -> void:
 	sun.light_energy = 2.6
 	sun.shadow_enabled = true
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if q < 2 else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-	sun.directional_shadow_max_distance = [50.0, 70.0, 150.0][q]
+	sun.directional_shadow_max_distance = [50.0, 70.0, 110.0][q]
 	var mat := ShaderMaterial.new()
 	mat.shader = load("res://world/shaders/port_sky.gdshader")
 	mat.set_shader_parameter("sun_dir", Vector3(sin(az) * cos(el), sin(el), -cos(az) * cos(el)))
@@ -74,7 +74,7 @@ func _light(q: int) -> void:
 	env.adjustment_contrast = 1.14
 	env.ssao_enabled = q > 0
 	env.ssr_enabled = q == 2
-	env.sdfgi_enabled = q == 2
+	env.ssil_enabled = false
 	env.volumetric_fog_enabled = q == 2
 	env.volumetric_fog_density = 0.0018
 	env.volumetric_fog_length = 80
@@ -124,6 +124,7 @@ func _land() -> void:
 	ground.set_shader_parameter("road_a", tex("res://assets/textures/worn_asphalt/diffuse.jpg"))
 	ground.set_shader_parameter("road_n", tex("res://assets/textures/worn_asphalt/nor_gl.jpg"))
 	ground.set_shader_parameter("yard", Arena.YARD)
+	ground.set_shader_parameter("roads", arena.roads.map(func(q): return Vector4(q[0].x, q[0].y, q[1].x, q[1].y)))
 	var mi := MeshInstance3D.new()
 	mi.mesh = st.commit()
 	mi.material_override = ground
@@ -143,9 +144,60 @@ func _land() -> void:
 	sea.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(sea)
 
-func set_sea(level: float) -> void:
-	sea.position.y = level
-	ground.set_shader_parameter("sea_level", level)
+func _front() -> void:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var n := 160
+	for i in n:
+		for q in [[i, 0], [i + 1, 0], [i, 1], [i + 1, 0], [i + 1, 1], [i, 1]]:
+			var a: float = q[0] * TAU / n
+			st.set_uv(Vector2(a * 80.0, q[1]))
+			st.add_vertex(Vector3(cos(a), q[1] * 170.0 - 12.0, sin(a)))
+	front = MeshInstance3D.new()
+	front.mesh = st.commit()
+	var m := ShaderMaterial.new()
+	m.shader = load("res://world/shaders/front.gdshader")
+	m.set_shader_parameter("noise_tex", noise())
+	front.material_override = m
+	front.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	front.extra_cull_margin = 1000
+	add_child(front)
+
+# A smoke canister's cloud: soft puffs that swell, hang and thin out.
+func cloud(at: Vector3) -> void:
+	var m := ShaderMaterial.new()
+	m.shader = load("res://world/shaders/smoke.gdshader")
+	m.set_shader_parameter("noise_tex", noise())
+	m.set_shader_parameter("amount", 0.0)
+	var r := RandomNumberGenerator.new()
+	var hold := Node3D.new()
+	add_child(hold)
+	hold.position = at
+	hold.scale = Vector3.ONE * 0.2
+	for i in 34:
+		var a := r.randf() * TAU
+		var d := sqrt(r.randf()) * Rules.SMOKE_R * 0.72
+		var mi := MeshInstance3D.new()
+		var q := QuadMesh.new()
+		q.size = Vector2.ONE * r.randf_range(4.2, 6.6)
+		mi.mesh = q
+		mi.material_override = m
+		mi.set_instance_shader_parameter("seed", r.randf())
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.position = Vector3(cos(a) * d, r.randf_range(0.4, 4.2) * (1.0 - d / Rules.SMOKE_R * 0.5), sin(a) * d)
+		hold.add_child(mi)
+	var tw := create_tween()
+	tw.set_parallel()
+	tw.tween_property(hold, "scale", Vector3.ONE, 1.3).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
+	tw.tween_property(m, "shader_parameter/amount", 0.92, 0.7)
+	tw.chain().tween_property(m, "shader_parameter/amount", 0.0, 3.0).set_delay(Rules.SMOKE_T - 4.3)
+	tw.parallel().tween_property(hold, "position:y", at.y + 1.2, 3.0).set_delay(Rules.SMOKE_T - 4.3)
+	tw.chain().tween_callback(hold.queue_free)
+
+func set_front(r: Vector3, moving: bool) -> void:
+	front.position = Vector3(r.x, 0, r.y)
+	front.scale = Vector3(maxf(r.z, 0.05), 1, maxf(r.z, 0.05))
+	(front.material_override as ShaderMaterial).set_shader_parameter("moving", 1.0 if moving else 0.0)
 
 # Scan-textured surface from the look-development port. Keep the palette small: each one is a draw batch.
 func mat(id: String, tint: Color, tile := 3.0, puddles := 0.0) -> ShaderMaterial:
@@ -154,12 +206,15 @@ func mat(id: String, tint: Color, tile := 3.0, puddles := 0.0) -> ShaderMaterial
 		var m := ShaderMaterial.new()
 		m.shader = load("res://world/shaders/port_surface.gdshader")
 		for q in [["tex_a", "diffuse.jpg"], ["tex_n", "nor_gl.jpg"], ["tex_r", "rough.jpg"]]: m.set_shader_parameter(q[0], tex("res://assets/textures/%s/%s" % [id, q[1]]))
-		for q in [["noise_tex", noise()], ["tint", tint], ["tile", tile], ["puddles", puddles], ["tide_line", 5.6], ["crust_amt", 0.26]]: m.set_shader_parameter(q[0], q[1])
+		for q in [["noise_tex", noise()], ["tint", tint], ["tile", tile], ["puddles", puddles], ["tide_line", 5.6], ["crust_amt", 0.06]]: m.set_shader_parameter(q[0], q[1])
 		cache[k] = m
 	return cache[k]
 
+const CELL := 64.0 # batches are split into map squares so whatever is out of view is skipped
 func put(m: Material, t: Transform3D, mesh: Mesh = null) -> void:
-	var k := [m, mesh]
+	var w := t.basis.get_scale()
+	var fine := mesh == null and minf(w.x, minf(w.y, w.z)) < 0.13 and maxf(w.x, maxf(w.y, w.z)) < 3.2 # trim: no shadow, not drawn far away
+	var k := [m, mesh, floori(t.origin.x / CELL), floori(t.origin.z / CELL), fine]
 	if not heaps.has(k): heaps[k] = []
 	heaps[k].append(t)
 
@@ -177,6 +232,9 @@ func _flush() -> void:
 		var n := MultiMeshInstance3D.new()
 		n.multimesh = mm
 		n.material_override = k[0]
+		if k[4]:
+			n.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			n.visibility_range_end = trim_far
 		add_child(n)
 	heaps.clear()
 
@@ -195,11 +253,16 @@ func pod(t: Transform3D, size: Vector3, i: int) -> void:
 
 func _props() -> void:
 	var skin := [mat("concrete_wall_008", Color(0.74, 0.73, 0.70), 3.0), mat("rusty_painted_metal", Color(0.50, 0.44, 0.36), 2.4)]
+	var built := {10: mat("concrete_wall_008", Color(0.74, 0.73, 0.70), 3.0), 11: mat("concrete_layers_02", Color(0.62, 0.62, 0.60), 3.5), 12: mat("rusty_painted_metal", Color(0.50, 0.44, 0.36), 2.4),
+		20: mat("concrete_panels", Color(0.50, 0.50, 0.49), 3.0), 21: mat("metal_plate_02", Color(0.36, 0.38, 0.42), 2.0), 22: mat("rusty_metal_02", Color(0.50, 0.48, 0.45), 1.6), 23: mat("metal_plate_02", Color(0.30, 0.34, 0.30), 1.4), 24: mat("rusty_painted_metal", CARGO[1], 1.8)}
 	var i := 0
 	for q in arena.boxes:
 		var t: Transform3D = q[0]
 		var sz := t.basis.get_scale()
 		i += 1
+		if q[1] >= 10:
+			put(built[q[1]], t)
+			continue
 		if q[1] == 2 or (q[1] == 1 and sz.x > 1.0 and sz.z > 1.0 and sz.y > 0.9): pod(Transform3D(t.basis.orthonormalized(), t.origin), sz, i)
 		else: put(skin[q[1]], t)
 	var rock: PackedScene = load("res://assets/models/namaqualand_boulder_02/namaqualand_boulder_02.gltf")
@@ -266,85 +329,263 @@ func _lamp(at: Vector3, c: Color, e: float, r: float) -> void:
 	l.distance_fade_length = 15
 	add_child(l)
 
-# The drowned harbour: blocks along narrow streets
+func _model(id: String) -> Array: # [mesh, material] of a single-part model
+	var n: Node = (load("res://assets/models/%s/%s.gltf" % [id, id]) as PackedScene).instantiate()
+	var m: MeshInstance3D = n.find_children("*", "MeshInstance3D", true, false)[0]
+	var out := [m.mesh, m.get_active_material(0)]
+	n.free()
+	return out
+
+func _sign(at: Transform3D, words: String, c: Color, size: float, upright := false) -> void:
+	var t := Label3D.new()
+	t.text = "\n".join(words.replace(" ", "·").split("")) if upright else words
+	t.font_size = 64
+	t.pixel_size = size
+	if upright: t.line_spacing = -22
+	t.outline_size = 0
+	t.modulate = Color(c.r * 2, c.g * 2, c.b * 2)
+	t.transform = at
+	t.visibility_range_end = 90
+	add_child(t)
+
+# Everything that makes the bare walls of Buildings.house look built and used
 func _district(q: int) -> void:
 	var r := RandomNumberGenerator.new()
 	r.seed = 21
-	var walls := [mat("concrete_wall_008", Color(0.74, 0.73, 0.70), 3.0), mat("concrete_layers_02", Color(0.62, 0.62, 0.60), 3.5), mat("rusty_painted_metal", Color(0.50, 0.44, 0.36), 2.4)]
 	var steel := mat("metal_plate_02", Color(0.36, 0.38, 0.42), 2.0)
+	var dark := mat("metal_plate_02", Color(0.16, 0.17, 0.19), 2.0)
 	var paint := mat("rusty_painted_metal", CARGO[0], 2.5)
 	var panes := [_pane(Color.BLACK, 0.0), _pane(Color(1.0, 0.58, 0.28), 1.6), _pane(Color(0.55, 0.78, 0.92), 1.1)]
 	var strip := Kit.glow(Color(1.0, 0.68, 0.38), 3.0)
+	var cool := Kit.glow(Color(0.80, 0.92, 1.0), 2.6)
 	var glass := BoxMesh.new()
 	glass.size = Vector3(0.3, 1.5, 1.35)
-	var ac: Mesh = null
-	var unit: Node = (load("res://assets/models/exterior_aircon_unit/exterior_aircon_unit.gltf") as PackedScene).instantiate()
-	var um: MeshInstance3D = unit.find_children("*", "MeshInstance3D", true, false)[0]
-	ac = um.mesh
-	var ac_mat: Material = ac.surface_get_material(0)
-	unit.free()
-	for b in arena.blocks:
-		var at: Vector3 = b[0]
-		var sz: Vector3 = b[1]
-		var wall: Material = walls[r.randi() % 3]
-		slab(wall, at + Vector3(0, sz.y / 2 - 1, 0), Vector3(sz.x, sz.y + 2, sz.z))
-		slab(steel, at + Vector3(0, sz.y + 0.12, 0), Vector3(sz.x + 0.5, 0.35, sz.z + 0.5)) # parapet
-		slab(wall, at + Vector3(sz.x * 0.2, sz.y + 0.35, sz.z * 0.15), Vector3(2.4, 0.5, 3.0))
+	var ac := _model("exterior_aircon_unit")
+	for q2 in arena.windows: # [frame, closed?]
+		var w: Transform3D = q2[0]
+		slab(steel, w * Vector3(0, -0.78, 0.10), Vector3(1.56, 0.10, 0.36), w.basis)
+		slab(steel, w * Vector3(0, 0.78, 0.13), Vector3(1.56, 0.10, 0.40), w.basis)
+		for x in [-0.72, 0.72]: slab(steel, w * Vector3(x, 0, 0.02), Vector3(0.09, 1.5, 0.28), w.basis)
+		if q2[1]:
+			var roll := r.randf()
+			put(panes[1 if roll < 0.40 else (2 if roll < 0.55 else 0)], w * Transform3D(Basis(Vector3.UP, -PI / 2) * Basis.from_scale(Vector3(0.62, 0.97, 1.0)), Vector3.ZERO), glass)
+		if r.randf() < 0.10: put(ac[1], w * Transform3D(Basis(Vector3.UP, 0), Vector3(0, -0.72, 0.42)), ac[0])
+	var n := 0
+	for h in arena.houses:
+		var t: Transform3D = h.t
+		var w: float = h.w
+		var d: float = h.d
+		var tall: float = h.floors * Buildings.H
+		n += 1
 		for x in [-1, 1]:
-			for z in [-1, 1]: slab(steel, at + Vector3(x * sz.x / 2, sz.y / 2, z * sz.z / 2), Vector3(0.36, sz.y, 0.36))
-		for f in 4: # four fronts; window mesh faces along its local X
-			var turn := Basis(Vector3.UP, f * PI / 2)
-			var deep: float = (sz.x if f % 2 == 0 else sz.z) / 2
-			var wide: float = sz.z if f % 2 == 0 else sz.x
-			var o := func(out: float, y: float, along: float) -> Vector3: return at + turn * Vector3(deep + out, y, along)
-			slab(steel, o.call(0.18, 3.35, 0), Vector3(0.42, 0.26, wide - 0.4), turn)
-			var y := 4.7
-			while y < sz.y - 0.9:
-				var z := -wide / 2 + 1.5
-				while z < wide / 2 - 1.0:
-					var roll := r.randf()
-					put(panes[1 if roll < 0.14 else (2 if roll < 0.20 else 0)], Transform3D(turn, o.call(-0.06, y, z)), glass)
-					slab(steel, o.call(0.12, y - 0.84, z), Vector3(0.32, 0.12, 1.6), turn)
-					slab(steel, o.call(0.15, y + 0.84, z), Vector3(0.40, 0.12, 1.6), turn)
-					if r.randf() < 0.16: put(ac_mat, Transform3D(turn * Basis(Vector3.UP, PI / 2), o.call(0.32, y - 0.78, z)), ac)
-					z += 2.1
-				y += 2.7
-			if r.randf() < 0.8: # roller door under a strip light
-				var z := r.randf_range(-wide / 4, wide / 4)
-				slab(paint, o.call(0.03, 1.45, z), Vector3(0.14, 2.9, 2.8), turn)
-				for k in 7: slab(steel, o.call(0.12, 0.35 + k * 0.40, z), Vector3(0.06, 0.05, 2.7), turn)
-				slab(strip, o.call(0.42, 3.18, z), Vector3(0.16, 0.05, 1.1), turn)
-				if r.randf() < [0.25, 0.45, 0.8][q]: _lamp(o.call(1.0, 2.8, z), Color(1.0, 0.66, 0.36), 2.6, 8.0)
-			for k in r.randi_range(1, 4): slab(steel, o.call(0.12, sz.y / 2, wide / 2 - 0.7 - k * 0.24), Vector3(0.13, sz.y, 0.13), turn)
+			for z in [-1, 1]: slab(steel, t * Vector3(x * w / 2, tall / 2 + 0.4, z * d / 2), Vector3(0.36, tall + 0.9, 0.36), t.basis)
+		for f in h.floors: # belts between floors, pipes, floor lights
+			var y: float = (f + 1) * Buildings.H - 0.05
+			for x in [-1, 1]:
+				slab(steel, t * Vector3(x * (w / 2 + 0.05), y, 0), Vector3(0.16, 0.24, d - 0.3), t.basis)
+				slab(steel, t * Vector3(0, y, x * (d / 2 + 0.05)), Vector3(w - 0.3, 0.24, 0.16), t.basis)
+			for z in [-1, 1]:
+				slab(cool if (n + f) % 3 else strip, t * Vector3(w * 0.12, y - 0.22, z * d * 0.24), Vector3(1.3, 0.05, 0.14), t.basis)
+				slab(dark, t * Vector3(w * 0.12, y - 0.18, z * d * 0.24), Vector3(1.4, 0.05, 0.22), t.basis)
+			if r.randf() < [0.0, 0.5, 1.0][q]: _lamp(t * Vector3(w * 0.12, y - 0.7, 0), Color(0.80, 0.90, 1.0) if (n + f) % 3 else Color(1.0, 0.72, 0.42), 3.4, 9.5)
+		for x in [-1, 1]:
+			for k in r.randi_range(1, 3): slab(steel, t * Vector3(x * (w / 2 + 0.10), tall / 2, d / 2 - 0.7 - k * 0.24), Vector3(0.12, tall, 0.12), t.basis)
+		for k in r.randi_range(2, 4): slab(dark, t * Vector3(w * 0.30, tall + 0.35 + k * 0.05, d * 0.05 * k), Vector3(0.8, 0.7 + k * 0.1, 0.5), t.basis)
+		slab(steel, t * Vector3(w * 0.4, tall + 1.9, -d * 0.4), Vector3(0.06, 3.8, 0.06), t.basis) # aerial
+		for k in 4: slab(steel, t * Vector3(w * 0.4, tall + 2.2 + k * 0.4, -d * 0.4), Vector3(0.9 - k * 0.16, 0.03, 0.03), t.basis)
+		for o: Transform3D in h.doors: # frame, canopy and light over each doorway
+			for x in [-0.88, 0.88]: slab(paint, o * Vector3(x, 1.25, 0.03), Vector3(0.16, 2.5, 0.36), o.basis)
+			slab(paint, o * Vector3(0, 2.54, 0.03), Vector3(1.92, 0.18, 0.36), o.basis)
+			slab(steel, o * Vector3(0, 2.95, 0.65), Vector3(2.4, 0.07, 1.2), o.basis)
+			slab(strip, o * Vector3(0, 2.86, 0.85), Vector3(1.1, 0.05, 0.12), o.basis)
+			slab(dark, o * Vector3(1.35, 1.3, 0.16), Vector3(0.24, 0.34, 0.10), o.basis)
+			slab(Kit.glow(Color(0.35, 1.0, 0.55), 3.0), o * Vector3(1.35, 1.36, 0.22), Vector3(0.10, 0.05, 0.02), o.basis)
+			if r.randf() < [0.2, 0.4, 0.8][q]: _lamp(o * Vector3(0, 2.5, 1.0), Color(1.0, 0.66, 0.36), 2.4, 7.5)
+	for s: Transform3D in arena.stairs:
+		var steps := 15
+		for k in steps: slab(steel, s * Vector3(0, (k + 0.75) * Buildings.H / steps, (k + 0.5) * Buildings.RUN * 2 / steps - Buildings.RUN), Vector3(Buildings.LANE - 0.2, 0.07, 0.30), s.basis)
+		var up := Basis(Vector3.RIGHT, -atan(Buildings.H / (Buildings.RUN * 2)))
+		for x in [-0.78, 0.78]: slab(dark, s * Vector3(x, Buildings.H / 2, 0), Vector3(0.07, 0.26, 5.8), s.basis * up)
+		slab(steel, s * Vector3(0.78, Buildings.H / 2 + 0.95, 0), Vector3(0.05, 0.05, 5.6), s.basis * up)
+	for t: Transform3D in arena.ramps:
+		slab(steel, t.origin, t.basis.get_scale(), t.basis.orthonormalized())
 	for d: Transform3D in arena.decks: # the deck itself is solid; rails and trusses are dressing
 		var w := d.basis.get_scale()
 		put(steel, d)
-		for z in [-1.12, 1.12]:
-			for k in 2: slab(steel, d.origin + Vector3(0, 0.6 + k * 0.45, z), Vector3(w.x, 0.06, 0.06))
-			for k in 7: slab(steel, d.origin + Vector3(-w.x / 2 + 0.3 + k * (w.x - 0.6) / 6, 0.62, z), Vector3(0.09, 1.0, 0.09))
-		slab(paint, d.origin + Vector3(0, -0.34, 0.5), Vector3(w.x, 0.26, 0.26))
-		for x in [-2.0, 2.0]: slab(Kit.glow(Color(0.85, 0.93, 1.0), 4.0), d.origin + Vector3(x, -0.24, -0.6), Vector3(1.4, 0.06, 0.12))
-		_lamp(d.origin + Vector3(0, -0.8, -0.6), Color(0.80, 0.90, 1.0), 3.0, 10.0)
-	var names := [["BERTH 12", Color(1.0, 0.50, 0.16)], ["TIDE OFFICE", Color(0.45, 0.90, 1.0)], ["LOW WATER BAR", Color(1.0, 0.32, 0.22)], ["DRY DOCK 3", Color(1.0, 0.66, 0.25)], ["ROPE & SALVAGE", Color(0.70, 1.0, 0.55)], ["PUMP HOUSE", Color(0.55, 0.75, 1.0)]]
-	for i in mini(names.size(), arena.blocks.size()): # blade signs, readable along the street
-		var b: Array = arena.blocks[(i * 5 + 1) % arena.blocks.size()]
-		var tall: float = String(names[i][0]).length() * 0.235 + 0.2
-		var at: Vector3 = b[0] + Vector3(b[1].x / 2 + 0.75, minf(b[1].y - tall / 2, 3.6 + tall / 2), b[1].z / 2 - 1.2)
-		slab(steel, at, Vector3(0.56, tall, 0.14))
-		slab(steel, at + Vector3(-0.45, tall * 0.3, 0), Vector3(0.7, 0.05, 0.05))
-		var c: Color = names[i][1]
-		for f in [0.0, PI]:
-			var t := Label3D.new()
-			t.text = "\n".join(String(names[i][0]).replace(" ", "·").split(""))
-			t.font_size = 64
-			t.pixel_size = 0.0034
-			t.line_spacing = -22
-			t.outline_size = 0
-			t.modulate = Color(c.r * 2, c.g * 2, c.b * 2)
-			t.rotation.y = f
-			t.position = at + Vector3(0, 0, 0.076 if f == 0 else -0.076)
-			t.visibility_range_end = 90
-			add_child(t)
+		for z in [-1.06, 1.06]:
+			for k in 2: slab(steel, d.origin + Vector3(0, 0.6 + k * 0.45, z), Vector3(w.x, 0.05, 0.05))
+			for k in 7: slab(steel, d.origin + Vector3(-w.x / 2 + 0.3 + k * (w.x - 0.6) / 6, 0.58, z), Vector3(0.07, 1.0, 0.07))
+		slab(paint, d.origin + Vector3(0, -0.28, 0), Vector3(w.x, 0.30, 0.26))
+	var names := [["BERTH 12", Color(1.0, 0.50, 0.16)], ["PORT OFFICE", Color(0.45, 0.90, 1.0)], ["NIGHT SHIFT BAR", Color(1.0, 0.32, 0.22)], ["DRY DOCK 3", Color(1.0, 0.66, 0.25)], ["ROPE & SALVAGE", Color(0.70, 1.0, 0.55)], ["PUMP HOUSE", Color(0.55, 0.75, 1.0)], ["PARTS", Color(1.0, 0.70, 0.30)], ["CANTEEN", Color(0.60, 0.95, 0.90)]]
+	for i in mini(names.size(), arena.houses.size()): # blade signs, readable along the street
+		var h: Dictionary = arena.houses[(i * 5 + 1) % arena.houses.size()]
+		var long: float = String(names[i][0]).length() * 0.235 + 0.2
+		var at: Vector3 = h.t * Vector3(h.w / 2 + 0.75, 3.6 + long / 2, h.d / 2 - 1.2)
+		slab(steel, at, Vector3(0.56, long, 0.14), h.t.basis)
+		slab(steel, at + h.t.basis * Vector3(-0.45, long * 0.3, 0), Vector3(0.7, 0.05, 0.05), h.t.basis)
+		for f in [0.0, PI]: _sign(Transform3D(h.t.basis * Basis(Vector3.UP, f), at + h.t.basis * Vector3(0, 0, 0.076 if f == 0 else -0.076)), names[i][0], names[i][1], 0.0034, true)
+	_cables(r)
+	_furniture(steel, dark, paint, cool)
+
+func _furniture(steel: Material, dark: Material, paint: Material, cool: Material) -> void:
+	var tan := mat("rusty_painted_metal", CARGO[2], 1.6)
+	var olive := mat("metal_plate_02", Color(0.42, 0.46, 0.36), 1.4)
+	var r := RandomNumberGenerator.new()
+	for f in arena.furniture:
+		var t: Transform3D = f[0]
+		var z: Vector3 = f[1]
+		r.seed = f[3]
+		match f[2]:
+			0: # racking with boxes on it
+				for x in [-1, 1]:
+					for y in [-1, 1]: slab(steel, t * Vector3(x * (z.x / 2 - 0.03), z.y / 2, y * (z.z / 2 - 0.03)), Vector3(0.05, z.y, 0.05), t.basis)
+				for k in 4:
+					var h := 0.12 + k * 0.62
+					slab(steel, t * Vector3(0, h, 0), Vector3(z.x, 0.04, z.z), t.basis)
+					var at := -z.z / 2 + 0.08
+					while at < z.z / 2 - 0.4 and k < 3:
+						var w := r.randf_range(0.25, 0.5)
+						var tall := r.randf_range(0.18, 0.46)
+						if r.randf() < 0.75: slab([tan, olive, dark, paint][r.randi() % 4], t * Vector3(0, h + tall / 2 + 0.02, at + w / 2), Vector3(z.x * r.randf_range(0.6, 0.9), tall, w), t.basis)
+						at += w + 0.05
+			1: # workbench with a terminal
+				slab(steel, t * Vector3(0, z.y - 0.03, 0), Vector3(z.x, 0.06, z.z), t.basis)
+				for x in [-1, 1]: slab(dark, t * Vector3(0, z.y / 2, x * (z.z / 2 - 0.05)), Vector3(z.x - 0.1, z.y, 0.05), t.basis)
+				slab(olive, t * Vector3(0.05, z.y - 0.28, z.z * 0.26), Vector3(z.x - 0.2, 0.44, z.z * 0.36), t.basis)
+				slab(dark, t * Vector3(-0.12, z.y + 0.24, 0.1), Vector3(0.06, 0.36, 0.56), t.basis)
+				slab(cool if r.randf() < 0.6 else dark, t * Vector3(-0.085, z.y + 0.24, 0.1), Vector3(0.012, 0.30, 0.50), t.basis)
+				slab(dark, t * Vector3(0.18, z.y + 0.02, 0.1), Vector3(0.18, 0.03, 0.46), t.basis)
+			2: pod(t * Transform3D(Basis.IDENTITY, Vector3(0, z.y / 2, 0)), z, r.randi() % 4)
+			3: # lockers
+				var c: Material = [olive, tan, paint][r.randi() % 3]
+				slab(c, t * Vector3(0, z.y / 2, 0), z, t.basis)
+				for s in [-1, 1]:
+					for k in 2:
+						slab(c, t * Vector3(s * z.x / 2, z.y / 2, (k - 0.5) * z.z * 0.49), Vector3(0.04, z.y - 0.1, z.z * 0.46), t.basis)
+						slab(dark, t * Vector3(s * (z.x / 2 + 0.025), z.y * 0.55, (k - 0.5) * z.z * 0.16), Vector3(0.03, 0.16, 0.03), t.basis)
+						for g in 3: slab(dark, t * Vector3(s * (z.x / 2 + 0.015), z.y * 0.82 + g * 0.05, (k - 0.5) * z.z * 0.49), Vector3(0.02, 0.018, z.z * 0.26), t.basis)
+
+# A point on a building's parapet, on the side facing `to`
+func _edge(h: Dictionary, to: Vector3, r: RandomNumberGenerator) -> Vector3:
+	var q: Vector3 = (h.t as Transform3D).affine_inverse() * to
+	var e := r.randf_range(-0.4, 0.4)
+	if absf(q.x) / h.w > absf(q.z) / h.d: return h.t * Vector3(signf(q.x) * h.w / 2, h.floors * Buildings.H + 0.95, e * h.d)
+	return h.t * Vector3(e * h.w, h.floors * Buildings.H + 0.95, signf(q.z) * h.d / 2)
+
+# Sagging cables between rooftops
+func _cables(r: RandomNumberGenerator) -> void:
+	var rubber := Kit.shell(Color(0.02, 0.02, 0.022), 0.7, 0.0)
+	var pole := Kit.tube(1.0, 1.0, 1.0, 5)
+	for i in arena.houses.size():
+		for j in range(i + 1, arena.houses.size()):
+			var a: Dictionary = arena.houses[i]
+			var b: Dictionary = arena.houses[j]
+			if (a.t.origin as Vector3).distance_to(b.t.origin) > 21.0: continue
+			for c in r.randi_range(1, 3):
+				var p := _edge(a, b.t.origin, r)
+				var q := _edge(b, a.t.origin, r)
+				var was := p
+				var sag := r.randf_range(0.5, 1.4)
+				for k in range(1, 11):
+					var f := k / 10.0
+					var now := p.lerp(q, f) - Vector3(0, sin(f * PI) * sag, 0)
+					var dir := (now - was)
+					var up := dir.normalized()
+					var x := up.cross(Vector3.FORWARD if absf(up.z) < 0.9 else Vector3.RIGHT).normalized()
+					put(rubber, Transform3D(Basis(x * 0.022, up * dir.length(), x.cross(up) * 0.022), (now + was) / 2), pole)
+					was = now
+
+# Settlements beyond the harbour, and the things scattered along the roads
+func _landmarks(q: int) -> void:
+	var steel := mat("metal_plate_02", Color(0.36, 0.38, 0.42), 2.0)
+	var dark := mat("metal_plate_02", Color(0.16, 0.17, 0.19), 2.0)
+	var rust := mat("rusty_metal_02", Color(0.55, 0.42, 0.34), 1.5)
+	var pale := mat("metal_plate_02", Color(0.78, 0.76, 0.68), 3.4)
+	var strip := Kit.glow(Color(1.0, 0.68, 0.38), 3.0)
+	var red := Kit.glow(Color(1.0, 0.12, 0.05), 6.0)
+	var drum := Kit.tube(1.0, 1.0, 1.0, 40)
+	var thin := Kit.tube(1.0, 1.0, 1.0, 12)
+	var round_ := func(m: Material, t: Transform3D, r: float, h: float, mesh: Mesh) -> void: put(m, t * Transform3D(Basis.from_scale(Vector3(r, h, r)), Vector3.ZERO), mesh)
+	for k in arena.tanks.size():
+		var at: Vector3 = arena.tanks[k][0]
+		var r: float = arena.tanks[k][1]
+		var h: float = arena.tanks[k][2]
+		var t := Transform3D(Basis(Vector3.UP, k * 1.3), at)
+		round_.call(pale, t.translated(Vector3(0, h / 2 - 0.3, 0)), r, h + 0.6, drum)
+		for y in [0.25, h * 0.36, h * 0.70, h - 0.1]: round_.call(steel, t.translated(Vector3(0, y, 0)), r + 0.07, 0.16, drum)
+		put(pale, t * Transform3D(Basis.from_scale(Vector3(1, 1, 1)), Vector3(0, h + 0.35, 0)), Kit.tube(0.6, r, 0.7, 40))
+		for i in int(h / 0.4): slab(steel, t * Vector3(0, 0.4 + i * 0.4, r + 0.16), Vector3(0.5, 0.04, 0.05), t.basis)
+		for x in [-0.27, 0.27]: slab(steel, t * Vector3(x, h / 2, r + 0.16), Vector3(0.05, h, 0.05), t.basis)
+		for i in 20: slab(steel, t * (Basis(Vector3.UP, i * TAU / 20) * Vector3(0, h + 0.55, r - 0.15)), Vector3(0.05, 1.0, 0.05), t.basis)
+		for y in [0.55, 1.0]:
+			for i in 20: slab(steel, t * (Basis(Vector3.UP, (i + 0.5) * TAU / 20) * Vector3(0, h + y, r - 0.17)), Vector3(r * TAU / 20, 0.05, 0.05), t.basis * Basis(Vector3.UP, (i + 0.5) * TAU / 20))
+		_sign(Transform3D(Basis(Vector3.UP, atan2(-at.x, -at.z)), at + Vector3(-at.x, 0, -at.z).normalized() * (r + 0.05) + Vector3(0, h * 0.54, 0)), "T-%d" % (k + 1), Color(0.10, 0.09, 0.08), 0.022)
+	for t in arena.sheds:
+		var b: Transform3D = t[0]
+		var w: float = t[1]
+		var d: float = t[2]
+		var h: float = t[3]
+		for i in 6: # portal frames and roof trusses
+			var z: float = -d / 2 + 0.5 + i * (d - 1.0) / 5
+			for s in [-1, 1]:
+				slab(rust, b * Vector3(s * (w / 2 - 0.3), h / 2, z), Vector3(0.3, h, 0.34), b.basis)
+				slab(rust, b * Vector3(s * (w / 2 - 1.3), h - 1.0, z), Vector3(0.18, 2.8, 0.2), b.basis * Basis(Vector3.BACK, -s * 0.9))
+			slab(rust, b * Vector3(0, h - 0.25, z), Vector3(w - 0.6, 0.34, 0.26), b.basis)
+			slab(rust, b * Vector3(0, h - 1.1, z), Vector3(w - 3.0, 0.16, 0.18), b.basis)
+			for k in 7: slab(rust, b * Vector3(-w / 2 + 2.4 + k * 2.03, h - 0.7, z), Vector3(0.09, 1.1, 0.1), b.basis * Basis(Vector3.BACK, 0.75 if k % 2 else -0.75))
+			if i % 2 == 0:
+				slab(strip, b * Vector3(0, h - 1.25, z), Vector3(2.4, 0.08, 0.22), b.basis)
+				_lamp(b * Vector3(0, h - 2.2, z), Color(1.0, 0.76, 0.48), 3.2, 13.0)
+		for s in [-1, 1]:
+			for x in [-4.1, 4.1]: slab(steel, b * Vector3(x, 2.6, s * (d / 2 + 0.05)), Vector3(0.24, 5.3, 0.45), b.basis)
+			for k in 12: slab(steel, b * Vector3(-w / 2 + 0.7 + k * (w - 1.4) / 11, 6.6, s * (d / 2 + 0.17)), Vector3(0.10, 2.7, 0.06), b.basis)
+			_sign(b * Transform3D(Basis(Vector3.UP, 0.0 if s > 0 else PI), Vector3(0, 6.6, s * (d / 2 + 0.24))), "REPAIR SHED", Color(0.55, 0.50, 0.40), 0.020)
+		for k in 9: slab(steel, b * Vector3(-w / 2 + 2.6, 3.9, -d / 2 + 5 + k * 2.3), Vector3(0.09, 1.0, 0.09), b.basis)
+	for m: Vector3 in arena.masts:
+		for x in [-0.55, 0.55]:
+			for z in [-0.55, 0.55]: slab(rust, m + Vector3(x, 13, z), Vector3(0.13, 27, 0.13))
+		for k in 26:
+			for s in [-1, 1]:
+				slab(rust, m + Vector3(0, k + 0.5, s * 0.55), Vector3(1.5, 0.06, 0.06), Basis(Vector3.BACK, 0.73 * (1 if k % 2 else -1)))
+				slab(rust, m + Vector3(s * 0.55, k + 0.5, 0), Vector3(0.06, 0.06, 1.5), Basis(Vector3.RIGHT, 0.73 * (1 if k % 2 else -1)))
+		for k in 3: # dishes
+			var f := Basis(Vector3.UP, k * 2.1) * Basis(Vector3.RIGHT, PI / 2 - 0.2)
+			put(pale, Transform3D(f, m + Vector3(0, 17 + k * 3.2, 0) + Basis(Vector3.UP, k * 2.1) * Vector3(0, 0, 1.3)), Kit.tube(1.5 - k * 0.25, 0.5, 0.55, 28))
+			put(steel, Transform3D(f * Basis.from_scale(Vector3(0.05, 1.3, 0.05)), m + Vector3(0, 17 + k * 3.2, 0) + Basis(Vector3.UP, k * 2.1) * Vector3(0, 0.1, 2.0)), thin)
+		for y in [13.0, 26.6]: slab(red, m + Vector3(0, y, 0.6), Vector3(0.22, 0.22, 0.22))
+		_lamp(m + Vector3(0, 26.6, 1.0), Color(1.0, 0.1, 0.05), 4.0, 12.0)
+	var barrel := _model("Barrel_01")
+	for t: Transform3D in arena.barrels: put(barrel[1], t, barrel[0])
+	var block := _model("concrete_road_barrier")
+	for t: Transform3D in arena.barriers: put(block[1], t, block[0])
+	for i in arena.haulers.size(): _hauler(arena.haulers[i], i, steel, dark, rust)
+
+# A six-wheeled cargo hauler: cab over the front axle, flat bed with a load
+func _hauler(t: Transform3D, i: int, steel: Material, dark: Material, rust: Material) -> void:
+	var body := mat("rusty_painted_metal", [Color(0.62, 0.56, 0.42), Color(0.32, 0.40, 0.40), Color(0.60, 0.30, 0.16)][i % 3], 2.6)
+	var wheel := Kit.tube(0.52, 0.52, 0.42, 22)
+	var hub := Kit.tube(0.26, 0.30, 0.46, 12)
+	var rubber := Kit.shell(Color(0.018, 0.018, 0.02), 0.85, 0.0)
+	var b := t.basis
+	slab(body, t * Vector3(0, 1.05, -2.6), Vector3(2.3, 0.95, 1.9), b)
+	slab(body, t * Vector3(0, 2.05, -2.35), Vector3(2.2, 1.15, 1.4), b)
+	slab(body, t * Vector3(0, 1.78, -3.1), Vector3(2.1, 0.7, 0.5), b * Basis(Vector3.RIGHT, -0.55))
+	slab(Kit.shell(Color(0.01, 0.014, 0.016), 0.08, 0.4), t * Vector3(0, 2.1, -3.02), Vector3(1.86, 0.72, 0.08), b * Basis(Vector3.RIGHT, -0.18))
+	for x in [-1, 1]:
+		slab(Kit.shell(Color(0.01, 0.014, 0.016), 0.08, 0.4), t * Vector3(x * 1.11, 2.14, -2.4), Vector3(0.04, 0.62, 0.95), b)
+		slab(steel, t * Vector3(x * 0.85, 1.05, -3.6), Vector3(0.34, 0.22, 0.08), b)
+		slab(Kit.glow(Color(1.0, 0.85, 0.60), 2.0) if i % 2 else dark, t * Vector3(x * 0.85, 1.05, -3.65), Vector3(0.26, 0.14, 0.04), b)
+		slab(steel, t * Vector3(x * 1.32, 2.2, -3.0), Vector3(0.10, 0.42, 0.22), b)
+		slab(dark, t * Vector3(x * 0.45, 0.72, 0.8), Vector3(0.18, 0.28, 6.2), b)
+		slab(rust, t * Vector3(x * 1.0, 0.72, 0.05), Vector3(0.45, 0.5, 1.0), b)
+		for z in [-2.55, 1.6, 2.85]:
+			put(rubber, t * Transform3D(Basis(Vector3.BACK, PI / 2), Vector3(x * 0.98, 0.52, z)), wheel)
+			put(steel, t * Transform3D(Basis(Vector3.BACK, PI / 2), Vector3(x * 0.98, 0.52, z)), hub)
+	slab(dark, t * Vector3(0, 0.62, -3.62), Vector3(2.35, 0.34, 0.22), b)
+	slab(rust, t * Vector3(0, 1.16, 1.0), Vector3(2.35, 0.16, 5.0), b)
+	for z in 6: slab(steel, t * Vector3(0, 1.3, -1.3 + z * 0.92), Vector3(2.4, 0.12, 0.09), b)
+	slab(steel, t * Vector3(0, 1.8, -1.42), Vector3(2.3, 1.3, 0.08), b)
+	pod(t * Transform3D(Basis.IDENTITY, Vector3(0, 1.76, 1.9)), Vector3(2.0, 1.0, 2.6), i + 1)
 
 # Towers and cranes standing offshore, out of reach
 func _skyline() -> void:

@@ -15,6 +15,12 @@ var level := 0
 var shot_n := 0
 var elapsed := 0.0
 var frames: Array[float] = []
+var stage: SubViewportContainer
+var pad: Node3D
+var robot: Avatar
+var who := LineEdit.new()
+var prefs: Controls
+const PAINT_NAMES := ["Dock grey", "Sand", "Coal", "Oxide red", "Harbour blue", "Bone"]
 
 func _ready() -> void:
 	for a in OS.get_cmdline_user_args(): args[a.get_slice("=", 0)] = a.get_slice("=", 1) if "=" in a else "1"
@@ -47,7 +53,7 @@ func _ready() -> void:
 	level = int(args.get("bots", "0"))
 	if not args.has("auto") or args.has("full"): get_window().mode = Window.MODE_FULLSCREEN
 	else: DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
-	multiplayer.connected_to_server.connect(func(): net.c_join.rpc_id(1, args.get("name", "You"), Rules.VERSION))
+	multiplayer.connected_to_server.connect(func(): _hello())
 	multiplayer.connection_failed.connect(_retry)
 	multiplayer.server_disconnected.connect(func(): _leave("The server closed the match."))
 	_menu()
@@ -62,6 +68,50 @@ func _ready() -> void:
 	if args.has("solo"): _solo()
 	elif args.has("connect"): _connect(args.connect, int(args.get("port", str(Rules.PORT))))
 
+func _hello() -> void:
+	var c := game.controls
+	net.c_join.rpc_id(1, args.get("name", c.title), Rules.VERSION, c.body, c.paint)
+
+# The chosen robot, turning slowly beside the menu
+func _show_robot(c: Controls) -> void:
+	if stage == null:
+		stage = SubViewportContainer.new()
+		menu.add_child(stage)
+		stage.stretch = true
+		stage.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		stage.position = Vector2(1230, 60)
+		stage.size = Vector2(640, 960)
+		var vp := SubViewport.new()
+		vp.own_world_3d = true
+		vp.msaa_3d = Viewport.MSAA_4X
+		stage.add_child(vp)
+		var e := Environment.new()
+		e.background_mode = Environment.BG_COLOR
+		e.background_color = Color(0.03, 0.10, 0.12)
+		e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+		e.ambient_light_color = Color(0.55, 0.70, 0.80)
+		e.ambient_light_energy = 0.7
+		e.tonemap_mode = Environment.TONE_MAPPER_AGX
+		e.tonemap_exposure = 1.4
+		var cam := Camera3D.new()
+		cam.environment = e
+		cam.fov = 28
+		vp.add_child(cam)
+		cam.look_at_from_position(Vector3(0, 1.25, 4.6), Vector3(0, 0.88, 0))
+		for l in [[Vector3(-40, 40, 0), Color(1.0, 0.88, 0.72), 2.6], [Vector3(-20, -140, 0), Color(0.45, 0.75, 1.0), 2.2]]:
+			var d := DirectionalLight3D.new()
+			d.rotation_degrees = l[0]
+			d.light_color = l[1]
+			d.light_energy = l[2]
+			vp.add_child(d)
+		pad = Node3D.new()
+		vp.add_child(pad)
+	for n in pad.get_children(): n.queue_free()
+	var a := Avatar.new()
+	pad.add_child(a)
+	a.setup(c.body, 7, c.paint)
+	robot = a
+
 func pad_line() -> String:
 	var p := Input.get_connected_joypads()
 	return "No gamepad found. Connect it over Bluetooth, then press any button." if p.is_empty() else "Gamepad ready: " + Input.get_joy_name(p[0])
@@ -69,8 +119,8 @@ func pad_line() -> String:
 func _button(t: String, f: Callable) -> Button:
 	var b := Button.new()
 	b.text = t
-	b.custom_minimum_size = Vector2(460, 62)
-	b.add_theme_font_size_override("font_size", 28)
+	b.custom_minimum_size = Vector2(460, 50)
+	b.add_theme_font_size_override("font_size", 25)
 	b.pressed.connect(f)
 	box.add_child(b)
 	return b
@@ -78,9 +128,13 @@ func _button(t: String, f: Callable) -> Button:
 func _clear() -> void:
 	for c in box.get_children():
 		box.remove_child(c)
-		if c != note and c != ip: c.queue_free()
+		if c != note and c != ip and c != who: c.queue_free()
 
-func _menu(message := "") -> void:
+func _named(t: String) -> void:
+	prefs.title = t.strip_edges() if t.strip_edges() != "" else "You"
+	prefs.save()
+
+func _menu(message := "", keep := "") -> void:
 	if menu.get_parent() == null:
 		menu.layer = 10
 		add_child(menu)
@@ -89,9 +143,10 @@ func _menu(message := "") -> void:
 		bg.set_anchors_preset(Control.PRESET_FULL_RECT)
 		menu.add_child(bg)
 		var center := CenterContainer.new()
+		center.name = "Center"
 		center.set_anchors_preset(Control.PRESET_FULL_RECT)
 		menu.add_child(center)
-		box.add_theme_constant_override("separation", 14)
+		box.add_theme_constant_override("separation", 9)
 		center.add_child(box)
 		note.add_theme_font_size_override("font_size", 22)
 		note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -102,40 +157,61 @@ func _menu(message := "") -> void:
 	menu.visible = true
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	var title := Label.new()
-	title.text = "SLACK TIDE"
+	title.text = "CAMPAIGN"
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title.add_theme_font_size_override("font_size", 92)
 	title.add_theme_color_override("font_color", Color(1.0, 0.72, 0.28))
 	box.add_child(title)
 	var first: Button
+	var c := game.controls if game else Controls.new()
+	prefs = c
+	if stage: stage.visible = game == null
+	menu.get_node("Center").offset_right = -520.0 if game == null else 0.0
 	if game == null:
 		first = _button("Play against bots", _solo)
 		_button("Host for friends", _host)
 		box.add_child(ip)
 		_button("Join friend", func(): _connect(ip.text.strip_edges() if ip.text.strip_edges() != "" else "127.0.0.1", Rules.PORT))
+		who.text = c.title
+		who.max_length = 16
+		who.placeholder_text = "Your name"
+		who.alignment = HORIZONTAL_ALIGNMENT_CENTER
+		who.add_theme_font_size_override("font_size", 24)
+		if not who.text_changed.is_connected(_named): who.text_changed.connect(_named)
+		box.add_child(who)
+		_button("Robot: " + String(Avatar.BODIES[c.body].name).capitalize(), func():
+			c.body = (c.body + 1) % 3
+			c.save()
+			_menu("", "Robot"))
+		_button("Paint: " + PAINT_NAMES[c.paint], func():
+			c.paint = (c.paint + 1) % 6
+			c.save()
+			_menu("", "Paint"))
+		_show_robot.call_deferred(c)
 		_button("Bots: " + ["Easy", "Normal", "Hard"][level], func():
 			level = (level + 1) % 3
-			_menu())
+			_menu("", "Bots"))
 		_button("Graphics: " + ["Fast", "Balanced", "Beautiful"][quality], func():
 			quality = (quality + 1) % 3
-			_menu())
+			_menu("", "Graphics"))
 	else:
 		first = _button("Resume", _resume)
-	var c := game.controls if game else Controls.new()
 	_button("Look speed: %d%%" % roundi(c.sens * 100), func():
 		c.sens = 0.5 if c.sens >= 1.99 else c.sens + 0.25
 		c.save()
-		_menu())
+		_menu("", "Look"))
 	_button("Invert look: " + ("On" if c.invert else "Off"), func():
 		c.invert = not c.invert
 		c.save()
-		_menu())
+		_menu("", "Invert"))
 	_button("Quit" if game == null else "Leave match", func():
 		if game: _leave("")
 		else: get_tree().quit())
 	box.add_child(note)
 	note.text = message if message != "" else pad_line()
 	first.grab_focus()
+	if keep != "": # stay on the line that was just changed
+		for b in box.get_children(): if b is Button and b.text.begins_with(keep): b.grab_focus()
 
 func _resume() -> void:
 	if args.has("auto"): print("RESUMED")
@@ -144,7 +220,9 @@ func _resume() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 func _spawn_server(solo: bool, port: int) -> void:
-	var a := ["--headless", "--path", ProjectSettings.globalize_path("res://"), "--", "server", "port=%d" % port, "bots=%d" % level]
+	var a := ["--headless"]
+	if not OS.has_feature("template"): a.append_array(["--path", ProjectSettings.globalize_path("res://")]) # an exported game carries its own files
+	a.append_array(["--", "server", "port=%d" % port, "bots=%d" % level])
 	if solo: a.append("solo")
 	server_pid = OS.create_process(OS.get_executable_path(), a)
 
@@ -170,16 +248,23 @@ func _connect(host: String, port: int) -> void:
 	game.loss = float(args.get("loss", "0"))
 	net.owner_obj = game
 	add_child(game)
-	get_viewport().scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR
-	get_viewport().scaling_3d_scale = [0.55, 0.67, 1.0][quality]
+	_upscale(get_viewport(), quality)
 	_resume()
 	game.hud.say("Loading", 3)
 	_dial()
 
+# Draw fewer pixels and rebuild the rest from earlier frames: MetalFX on Macs, FSR 2 elsewhere.
+static func _upscale(vp: Viewport, q: int) -> void:
+	vp.use_taa = false
+	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_METALFX_TEMPORAL if OS.get_name() == "macOS" else Viewport.SCALING_3D_MODE_FSR2
+	vp.scaling_3d_scale = [0.50, 0.58, 0.67][q]
+
 func _dial() -> void:
 	var e := ENetMultiplayerPeer.new()
 	if e.create_client(target[0], target[1]) != OK: _leave("That address did not work.")
-	else: multiplayer.multiplayer_peer = e
+	else:
+		multiplayer.multiplayer_peer = e
+		e.get_peer(1).set_timeout(0, 60000, 90000) # do not hang up while the map loads
 
 func _retry() -> void:
 	tries += 1
@@ -226,6 +311,13 @@ func _pad_button(b: JoyButton, down: bool) -> void:
 	Input.parse_input_event(e)
 
 func _process(dt: float) -> void:
+	if menu.visible and robot and is_instance_valid(robot) and game == null:
+		robot.show_state(Vector3.ZERO, Time.get_ticks_msec() / 1000.0 * 0.5 + PI, 0, true, false, false, 2, true, 0, dt)
+	if game == null and args.has("menushot"):
+		elapsed += dt
+		if elapsed > 3.0:
+			get_viewport().get_texture().get_image().save_png(args.menushot)
+			get_tree().quit()
 	if game == null and args.has("padstart"):
 		elapsed += dt
 		if elapsed > 2: _pad_button(JOY_BUTTON_A, fmod(elapsed, 0.5) < 0.25)
@@ -243,12 +335,11 @@ func _process(dt: float) -> void:
 	_pad_button(JOY_BUTTON_LEFT_STICK, fmod(t, 4) < 0.1)
 	if args.has("bench"): # same 3D pixel load as a 1920x1080 screen, whatever the window size
 		var vp := get_viewport()
-		vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
-		vp.scaling_3d_scale = minf(2.0, 1920.0 * [0.55, 0.67, 1.0][quality] / vp.get_texture().get_size().x)
+		if t < 3: get_window().size = Vector2i(1920, 1080)
 		if t > 12: frames.append(dt * 1000)
 		if t > 40 and not frames.is_empty():
 			frames.sort()
-			print("BENCH quality=%d width=%d median=%.1fms p95=%.1fms worst=%.1fms" % [quality, vp.get_texture().get_size().x * vp.scaling_3d_scale, frames[frames.size() / 2], frames[int(frames.size() * 0.95)], frames[-1]])
+			print("BENCH quality=%d size=%s scale=%.2f median=%.1fms p95=%.1fms worst=%.1fms" % [quality, vp.get_texture().get_size(), vp.scaling_3d_scale, frames[frames.size() / 2], frames[int(frames.size() * 0.95)], frames[-1]])
 			get_tree().quit()
 			frames.clear()
 			return

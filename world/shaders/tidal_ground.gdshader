@@ -8,6 +8,7 @@ uniform sampler2D rock_n : hint_normal, repeat_enable, filter_linear_mipmap_anis
 uniform sampler2D rock_r : repeat_enable, filter_linear_mipmap_anisotropic;
 uniform sampler2D road_a : source_color, repeat_enable, filter_linear_mipmap_anisotropic;
 uniform sampler2D road_n : hint_normal, repeat_enable, filter_linear_mipmap_anisotropic;
+uniform vec4 roads[4];
 uniform vec2 yard = vec2(41.0, 48.0);
 uniform sampler2D noise_tex : repeat_enable, filter_linear_mipmap;
 uniform float sea_level = 0.0;
@@ -27,6 +28,7 @@ void fragment() {
 	vec3 alien = mix(mix(vec3(1.10, 0.62, 0.78), vec3(1.25, 0.92, 0.72), smoothstep(3.0, 14.0, wp.y)), vec3(0.42, 0.40, 0.95), rock) * lum * 1.5;
 	alb = mix(alb, alien, recolor);
 	float gap = length(max(abs(wp.xz) - yard, 0.0)); // broken asphalt edge
+	for (int i = 0; i < 4; i++) { vec2 a = roads[i].xy; vec2 d = roads[i].zw - a; float k = clamp(dot(wp.xz - a, d) / max(dot(d, d), 1.0), 0.0, 1.0); gap = min(gap, min(max(length(wp.xz - a - d * k) - 1.6, 0.0) * 1.6, max(length(wp.xz - roads[i].zw) - 20.0, 0.0))); }
 	float road = 1.0 - smoothstep(2.0, 4.0, gap + (mid - 0.5) * 14.0);
 	alb = mix(mix(vec3(lum), alb, 0.45) * vec3(0.66, 0.65, 0.62) * mix(0.62, 1.15, mid), texture(road_a, uv).rgb * mix(0.55, 0.95, big), road); nrm = mix(nrm, texture(road_n, uv).rgb, road); rough = mix(rough, 0.72, road); rock *= 1.0 - road;
 	float above = wp.y - sea_level;

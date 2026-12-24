@@ -46,3 +46,8 @@ Outfits, gear and weapons are original and generated in `client/character.gd`.
 | rollershutter_door | model 1k | CC0 | https://polyhaven.com/a/rollershutter_door |
 | portable_generator | model 1k | CC0 | https://polyhaven.com/a/portable_generator |
 | Barrel_01 | model 1k | CC0 | https://polyhaven.com/a/Barrel_01 |
+
+| Asset | Kind | License | Source |
+|---|---|---|---|
+| The Free Firearm Sound Library (single shots cut out, mono) | gun sounds | CC0 | https://opengameart.org/content/the-free-firearm-sound-library |
+| Metal footsteps on concrete | footsteps | CC0 | https://opengameart.org/content/metal-footsteps-on-concrete |

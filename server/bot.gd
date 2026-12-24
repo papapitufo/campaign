@@ -42,7 +42,7 @@ func _inside(safe: Vector3) -> Vector3:
 		var q := rng.randf() * TAU
 		var d := sqrt(rng.randf()) * safe.z * 0.75
 		p = Vector3(safe.x + cos(q) * d, 0, safe.y + sin(q) * d)
-		if sv.arena.height(p.x, p.z) > 0.5: break
+		if sv.arena.height(p.x, p.z) > 0.5 and sv.arena.open(p.x, p.z): break
 	return p
 
 func _loot_goal(a: Arena) -> Vector3: # bots search ground floors and open ground

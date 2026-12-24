@@ -22,13 +22,19 @@ static func house(a: Arena, base: Transform3D, w: float, d: float, floors: int, 
 	for f in floors:
 		var y := f * H
 		var ground := f == 0
+		var seen := a.windows.size()
 		# frames: local X along the wall, Z pointing outwards
 		_wall(a, h, base * Transform3D(Basis(Vector3.UP, PI / 2), Vector3(w / 2 - T / 2, y, 0)), d, [-east] if ground else [], skin)
-		_wall(a, h, base * Transform3D(Basis(Vector3.UP, -PI / 2), Vector3(-w / 2 + T / 2, y, 0)), d, [], skin)
+		_wall(a, h, base * Transform3D(Basis(Vector3.UP, -PI / 2), Vector3(-w / 2 + T / 2, y, 0)), d, [], skin, RUN + 0.9)
 		_wall(a, h, base * Transform3D(Basis.IDENTITY, Vector3(0, y, d / 2 - T / 2)), w - T * 2, [south] if ground else [], skin)
 		_wall(a, h, base * Transform3D(Basis(Vector3.UP, PI), Vector3(0, y, -d / 2 + T / 2)), w - T * 2, [-north] if ground and r.randf() < 0.5 else [], skin)
 		_flight(a, base, w, d, y)
-		_furnish(a, base, w, d, y, [Vector2(w / 2, east), Vector2(south, d / 2), Vector2(north, -d / 2)] if ground else [])
+		var ways: Array[Vector2] = [] # open windows stay clear so they can be climbed through
+		for k in range(seen, a.windows.size()):
+			if a.windows[k][1]: continue
+			var q: Vector3 = base.affine_inverse() * (a.windows[k][0] as Transform3D) * Vector3(0, 0, -0.75)
+			ways.append(Vector2(q.x, q.z))
+		_furnish(a, base, w, d, y, ways, [Vector2(w / 2, east), Vector2(south, d / 2), Vector2(north, -d / 2)] if ground else [])
 	# parapet, open where a walkway arrives
 	var top := floors * H
 	for s in [-1.0, 1.0]:
@@ -42,11 +48,15 @@ static func house(a: Arena, base: Transform3D, w: float, d: float, floors: int, 
 	if r.randf() < 0.7: # something to hide behind on the roof
 		a._box(base, Vector3(w * 0.22, top + 0.6, -d * 0.24), Vector3(2.0, 1.2, 1.4), 21)
 	a.indoor(base * Vector3(w * 0.2, top + 0.05, d * 0.12), id)
+	a.ladders.append([base * Transform3D(Basis(Vector3.UP, -PI / 2), Vector3(-w / 2 - 0.10, 0, -d / 2 + 0.72)), top + 0.9])
+	if a.map == 1: _escape(a, h, south)
+	h.canopies = h.doors if a.map == 0 else h.doors.slice(1) # in the city the side door opens on an alley
+	for o: Transform3D in h.canopies: a.solids.append(o * Transform3D(Basis.from_scale(Vector3(2.4, 0.12, 1.2)), Vector3(0, 2.95, 0.65))) # canopy, a step up to the next floor
 
 static func _strip(a: Arena, base: Transform3D, x: float, y: float, z0: float, z1: float, skin: int) -> void:
 	if z1 - z0 > 0.1: a._box(base, Vector3(x, y + 0.45, (z0 + z1) / 2), Vector3(T, 0.9, z1 - z0), skin)
 
-static func _wall(a: Arena, h: Dictionary, f: Transform3D, long: float, doors: Array, skin: int) -> void:
+static func _wall(a: Arena, h: Dictionary, f: Transform3D, long: float, doors: Array, skin: int, stair := 0.0) -> void:
 	var r := a.rng
 	var holes := [] # [from, to, kind] kind 0 door, 1 open window, 2 closed window
 	for x in doors:
@@ -57,7 +67,7 @@ static func _wall(a: Arena, h: Dictionary, f: Transform3D, long: float, doors: A
 		var x := (i - (n - 1) / 2.0) * 2.5
 		var ok := true
 		for q in doors: ok = ok and absf(q - x) > 1.75
-		if ok: holes.append([x - 0.68, x + 0.68, 1 if r.randf() < 0.6 else 2])
+		if ok: holes.append([x - 0.68, x + 0.68, 1 if r.randf() < 0.6 and absf(x) > stair else 2]) # panes over the stairs do not open
 	holes.sort_custom(func(p, q): return p[0] < q[0])
 	a._box(f, Vector3(0, (LINTEL + H) / 2, 0), Vector3(long, H - LINTEL, T), skin)
 	var at := -long / 2
@@ -93,7 +103,7 @@ static func _flight(a: Arena, base: Transform3D, w: float, d: float, y: float) -
 	a._box(base, Vector3((x0 + x1) / 2, top, (z1 + d / 2 - T) / 2), Vector3(LANE, 0.22, d / 2 - T - z1), 20)
 	a._box(base, Vector3(x1, y + H + 0.5, (z0 + z1) / 2), Vector3(0.07, 1.0, z1 - z0), 21)
 
-static func _furnish(a: Arena, base: Transform3D, w: float, d: float, y: float, doors: Array) -> void:
+static func _furnish(a: Arena, base: Transform3D, w: float, d: float, y: float, ways: Array[Vector2], doors: Array) -> void:
 	var r := a.rng
 	var x0 := -w / 2 + T + LANE + 0.9
 	var x1 := w / 2 - T - 0.1
@@ -109,6 +119,7 @@ static func _furnish(a: Arena, base: Transform3D, w: float, d: float, y: float, 
 		var ok := true
 		for q in doors: ok = ok and p.distance_to(q) > 2.3
 		for q in spots: ok = ok and p.distance_to(q) > 2.4
+		for q in ways: ok = ok and (absf(p.x - q.x) > size.x / 2 + 0.38 or absf(p.y - q.y) > size.z / 2 + 0.38)
 		if not ok: continue
 		spots.append(p)
 		var turn := size.x > size.z # long side along X
@@ -146,3 +157,17 @@ static func hangar(a: Arena, base: Transform3D) -> void:
 	for q in [Vector3(4.5, 0, -7), Vector3(4.8, 0, 6.5), Vector3(0.2, 0, -1.5)]:
 		a._box(base * Transform3D(Basis(Vector3.UP, a.rng.randf_range(-0.2, 0.2)), q), Vector3(0, 1.27, 0), Vector3(2.45, 2.5, 6.2), 2)
 	for q in [Vector3(1.5, 0.06, 7.5), Vector3(2.0, 0.06, -9.5), Vector3(-w / 2 + 1.3, 3.45, 9.0), Vector3(-w / 2 + 1.3, 3.45, -6.0)]: a.indoor(base * q, -1)
+
+# An iron fire escape on the street front: landings outside the windows, then a ladder to the roof. All of it can be climbed.
+static func _escape(a: Arena, h: Dictionary, door: float) -> void:
+	if h.floors < 2: return
+	var n := int((h.w - T * 2 - 1.2) / 2.5)
+	var x := 0.0
+	for i in n: # the window furthest from the door
+		var q := (i - (n - 1) / 2.0) * 2.5
+		if absf(q - door) > absf(x - door) and absf(q) < h.w / 2 - 1.7: x = q
+	if absf(x - door) < 2.9: return
+	h["escape"] = x
+	var base: Transform3D = h.t
+	for f in range(1, h.floors): a.solids.append(base * Transform3D(Basis.from_scale(Vector3(3.6, 0.12, 1.2)), Vector3(x, f * H - 0.02, h.d / 2 + 0.6)))
+	a.ladders.append([base * Transform3D(Basis.IDENTITY, Vector3(x + 1.25, (h.floors - 1) * H + 0.05, h.d / 2 + 0.10)), H + 0.85])

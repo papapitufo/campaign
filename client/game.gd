@@ -49,6 +49,8 @@ var zoom_step := 0
 var reach := 0.0 # range finder, metres
 var bank := 0.0
 var shake := 0.0
+var arc := ThrowArc.new()
+var can_climb := "" # what the jump button would do here
 var cans: Array = [] # [node, velocity, fuse, kind]
 # test hooks
 var auto := false
@@ -66,6 +68,7 @@ func _ready() -> void:
 	hud.g = self
 	shots.game = self
 	add_child(shots)
+	add_child(arc)
 	var layer := CanvasLayer.new()
 	add_child(layer)
 	layer.add_child(hud)
@@ -156,6 +159,7 @@ func _begin(d: Array) -> void:
 	watch = 0
 	smooth = Vector3.ZERO
 	arena = Arena.new()
+	arena.map = d[6] if d.size() > 6 else 0
 	add_child(arena)
 	arena.build(d[0])
 	zone = Zone.new(d[0], arena)
@@ -166,6 +170,7 @@ func _begin(d: Array) -> void:
 	mine = d[1]
 	round_no = d[5]
 	pawn = Pawn.new()
+	pawn.arena = arena
 	add_child(pawn)
 	pawn.position = Vector3(0, 95, 0)
 	for w in d[2]:
@@ -221,7 +226,7 @@ func on_snap(d: PackedFloat32Array) -> void:
 	else: _take_snap(d)
 
 func _take_snap(d: PackedFloat32Array) -> void:
-	if pawn == null or d.size() < 29 or int(d[2]) / 100 != round_no: return
+	if pawn == null or d.size() < Rules.OWN or int(d[2]) / 100 != round_no: return
 	stats.snaps += 1
 	var est := d[0] - clock()
 	if not synced or absf(est - offset) > 0.4: offset = est
@@ -237,7 +242,7 @@ func _take_snap(d: PackedFloat32Array) -> void:
 		pawn.position = Vector3(d[4], d[5], d[6])
 		prev_pos = pawn.position
 		yaw = atan2(d[4], d[6]) # face the middle of the map
-	for k in range(29, d.size(), 8):
+	for k in range(Rules.OWN, d.size(), 8):
 		var o = others.get(int(d[k]))
 		if o == null: continue
 		o.buf.append([d[0], Vector3(d[k + 1], d[k + 2], d[k + 3]), d[k + 4], d[k + 5], int(d[k + 6]), int(d[k + 7])])
@@ -265,6 +270,11 @@ func _reconcile() -> void:
 	pawn.grounded = d[10] > 0
 	pawn.gliding = d[11] > 0
 	pawn.prev = acked
+	pawn.climb_left = d[29]
+	pawn.climb_time = maxf(d[30], 0.1)
+	pawn.climb_from = Vector3(d[31], d[32], d[33])
+	pawn.climb_to = Vector3(d[34], d[35], d[36])
+	pawn.slide_rest = d[37]
 	for i in pending:
 		pawn.step(i)
 		pawn.prev = int(i[5])
@@ -299,7 +309,7 @@ func _physics_process(dt: float) -> void:
 		if loot[k].type < 100 and far < near:
 			near = far
 			near_gun = k
-	var c := [Vector2.ZERO, 0] if paused else controls.sample(near_gun > 0)
+	var c := [Vector2.ZERO, 0] if paused else controls.sample(near_gun > 0, 0 if pawn.busy() else own.frags, 0 if pawn.busy() else own.smokes)
 	if pawn.gliding: c[0].x = 0.0 # sideways turns the sail instead, see _aim
 	seq += 1
 	var i := PackedFloat32Array([seq, c[0].x, c[0].y, yaw, pitch, c[1], now - DELAY])
@@ -307,6 +317,8 @@ func _physics_process(dt: float) -> void:
 	var was_gliding := pawn.gliding
 	pawn.step(i)
 	if was_gliding and not pawn.gliding: controls.rumble(0.3, 0.5, 0.15)
+	arc.show_for(pawn, -1 if paused or pawn.busy() else controls.winding, yaw, pitch)
+	if seq % 8 == 0: can_climb = _climb_hint()
 	_fire(int(c[1]), int(c[1]) & ~pawn.prev)
 	pawn.prev = int(c[1])
 	trace[seq] = pawn.position
@@ -321,13 +333,21 @@ func _physics_process(dt: float) -> void:
 func shown_mag() -> int:
 	return maxi(0, own.get("mag", 0) - fired.size())
 
+func _climb_hint() -> String:
+	if pawn.on_ladder: return "Let go"
+	if pawn.busy(): return ""
+	if not pawn.grounded: return "Open sails" if pawn.velocity.y < -3.0 and pawn.can_sail() else ""
+	var to := pawn.ledge(Rules.forward(yaw, 0))
+	if not to.is_finite(): return ""
+	return "Climb" if to.y - pawn.position.y > 1.3 else "Climb over"
+
 func _fire(b: int, pressed: int) -> void:
-	if pawn.gliding: return
+	if pawn.busy(): return
 	var gun: Dictionary = own.stat
 	if pressed & (Rules.FRAG if own.frags > 0 else 0) or pressed & (Rules.SMOKE if own.smokes > 0 else 0):
 		var kind := 0 if pressed & Rules.FRAG and own.frags > 0 else 1
-		_can(kind, pawn.eye() + Basis(Vector3.UP, yaw) * Vector3(-0.25, 0.1, -0.2), Rules.forward(yaw, clampf(pitch + 0.22, -1.2, 1.3)) * 17.0 + pawn.velocity * 0.5)
-		cool = 0.6
+		_can(kind, Rules.throw_from(pawn), Rules.throw_speed(pawn))
+		cool = maxf(cool, 0.6)
 	if pressed & Rules.SWAP: cool = 0.35
 	if pressed & Rules.RELOAD and own.mag < gun.mag and own.res > 0: play("reload")
 	if not ((b if gun.auto else pressed) & Rules.FIRE) or cool > 0 or own.reload_left > 0: return
@@ -341,7 +361,7 @@ func _fire(b: int, pressed: int) -> void:
 	var jolt: float = gun.kick * (0.75 if pawn.crouched else 1.0) * (0.45 if scoped else 1.0)
 	kick += deg_to_rad(jolt)
 	yaw += deg_to_rad(randf_range(-0.3, 0.3) * jolt)
-	controls.rumble(0.25 + gun.kick * 0.1, clampf(gun.kick * 0.22, 0.1, 1.0), 0.06 + gun.kick * 0.03)
+	controls.recoil(gun)
 	play("g%d" % own.gun if gun.loud == 1.0 else "quiet", -5)
 	if av: _show_shot(mine, av, own.gun + own.fits * 16, Rules.forward(yaw, pitch))
 
@@ -442,6 +462,7 @@ func _process(dt: float) -> void:
 		av.visible = now > -4.5 and not scoped
 		av.position = at
 		av.rotation.z = -bank * 0.45 if pawn.gliding else 0.0
+		av.doing = 1 if pawn.climb_left > 0 else (2 if pawn.on_ladder else 0)
 		av.show_state(pawn.velocity, yaw, pitch, pawn.grounded, pawn.gliding, pawn.crouched, own.get("gun", 0) + own.get("fits", 0) * 16, alive, Rules.SEA - at.y, dt)
 	_camera(dt, at, alive, aiming)
 
@@ -468,6 +489,7 @@ func _others(dt: float) -> void:
 		o.low = q[4] & 4 != 0
 		a.visible = true
 		a.position = o.pos
+		a.doing = 1 if q[4] & 32 else (2 if q[4] & 64 else 0)
 		a.show_state(o.vel, lerp_angle(p[2], q[2], f), lerpf(p[3], q[3], f), q[4] & 1 != 0, q[4] & 2 != 0, o.low, q[5], true, Rules.SEA - o.pos.y, dt)
 
 func _aim(dt: float, aiming: bool) -> void:

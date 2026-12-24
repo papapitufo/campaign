@@ -1,5 +1,7 @@
 # Campaign
-An original online battle royale: 16 robots on an alien harbour island. The Front, a wall of burning static, closes in until one is left.
+An original online battle royale: 16 robots, two maps, and the Front, a wall of burning static that closes in until one is left.
+
+**Maps** (choose in the menu): *The Harbour*, a gritty alien port that differs every match, and *Meridian*, a sunny take on Midtown Manhattan from Central Park to 34th Street, squeezed to match size. Its street plan and building heights come from New York City's open data (`art/midtown/bake.py`); names and shops are invented.
 
 **Play:** double-click `Play Campaign.command`.
 
@@ -10,19 +12,27 @@ An original online battle royale: 16 robots on an alien harbour island. The Fron
 | Move / look | Left stick / right stick | WASD / mouse |
 | Fire / aim | RT / LT | Left / right button |
 | Jump / crouch | A / B | Space / C |
+| Climb, vault, go through a window | A facing it (hold A in a jump to grab higher edges) | Space |
+| Ladder | Push towards it to climb, away to go down, B slides, A lets go | same with W / S, C, Space |
+| Slide | B while sprinting | C while sprinting |
+| Reopen the sails | A while falling from high up | Space |
 | Pick up gun, or reload | X | E, R |
 | Swap gun / repair | Y / D-pad up | Q / H |
 | Sprint | Click left stick | Shift |
 | Scope zoom | Click right stick | V |
-| Throw frag / smoke | RB / LB | G / F |
+| Throw frag / smoke | Hold RB / LB to see the arc, release to throw, B puts it away | Hold G / F, C puts it away |
 | Gliding: turn | Left stick | A / D |
 | Gliding: dive / float | Right stick down / up | Mouse down / up |
 | Pause | Menu | Esc |
 
 Ammunition, repair cells, armour, grenades and attachments are picked up by walking over them; attachments fit themselves to the gun in your hands first.
 
+**Which monitor:** the menu has "Monitor" and "Window: Full screen / Movable". The choice is remembered.
+
+**Vibration:** Off / Light / Normal / Strong in the menu. On macOS, `tools/padbuzz` drives a Stadia pad directly if the system cannot.
+
 **With friends:** choose "Host for friends". Same network: they enter the address shown. Over the internet: forward UDP port 7777 or run a server:
-`Godot --headless --path . -- server port=7777 bots=0` (bots: 0 easy, 1 normal, 2 hard).
+`Godot --headless --path . -- server port=7777 bots=0 map=2` (bots: 0 easy, 1 normal, 2 hard; map: 0 Harbour, 1 Meridian, 2 in turn).
 
 **Layout:** `shared/` rules, movement, map · `server/` match and bots · `client/` prediction, input, robots, HUD · `tests/`.
 Numbers to tune (guns) are in `shared/rules.gd`, wall timing in `shared/zone.gd`. The server and every client need the same version.
@@ -30,7 +40,10 @@ Numbers to tune (guns) are in `shared/rules.gd`, wall timing in `shared/zone.gd`
 **Over the internet and other computers:** see `deploy/README.md`.
 
 **Tests**
-- Doors, stairs and walkways: `Godot --headless --path . -s res://tests/walk.gd`
+- Doors, stairs and walkways: `Godot --headless --path . -s res://tests/walk.gd [-- map=1]`
+- Windows, ladders, canopies, cargo: `Godot --headless --path . -s res://tests/climb.gd [-- map=1]`
+- Running, seen from the side: `Godot --path . res://tests/gait.tscn -- shots=/dir`
+- Views of Meridian: `Godot --path . res://tests/city.tscn -- shots=/dir`
 - GPU cost per graphics feature: `Godot --path . res://tests/perf.tscn -- quality=2 scale=0.67`
 - Bot matches: `Godot --headless --path . --fixed-fps 60 -s res://tests/bot_match.gd`
 - Autopilot through gamepad events: `Godot --path . -- solo auto secs=60 [lag=100 loss=2] [shots=/dir] [bench]`

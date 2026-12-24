@@ -11,9 +11,11 @@ func go(to: Vector3, limit := 6.0) -> bool:
 	return false
 func _initialize() -> void: _run.call_deferred()
 func _run() -> void:
+	var map := 0
+	for q in OS.get_cmdline_user_args(): if q.begins_with("map="): map = int(q.trim_prefix("map="))
 	var tally := {"doors": [0, 0], "flights": [0, 0], "decks": [0, 0]}
 	for sd in [5, 11, 23, 42, 101, 202, 303, 404, 505, 606, 7777, 88888, 123456, 430699, 999999, 1]:
-		var a := Arena.new(); root.add_child(a); a.build(sd)
+		var a := Arena.new(); a.map = map; root.add_child(a); a.build(sd)
 		p = Pawn.new(); root.add_child(p); p.gliding = false
 		for i in 3: await physics_frame
 		for h in a.houses:

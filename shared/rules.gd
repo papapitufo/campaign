@@ -1,6 +1,6 @@
 class_name Rules
 # Every number the client and server must agree on.
-const VERSION := 4
+const VERSION := 5
 const PORT := 7777
 const DT := 1.0 / 60.0
 const MAX_PLAYERS := 16
@@ -27,6 +27,7 @@ const FUSE := 2.4
 const BLAST := 7.5 # metres
 const SMOKE_R := 5.5
 const SMOKE_T := 14.0
+const OWN := 38 # numbers in a snapshot before the list of other players
 static var _tuned := {}
 
 # A gun with its attachments taken into account.
@@ -59,6 +60,10 @@ static func lob(p: Pawn, at: Vector3, vel: Vector3, dt: float) -> Array:
 	vel = vel.bounce(n) * 0.42
 	if n.y > 0.7 and vel.length() < 1.2: vel = Vector3.ZERO
 	return [hit.position + n * 0.1, vel]
+
+# Where a throw starts and how fast, for the server, the thrower's screen and the aiming arc alike.
+static func throw_from(p: Pawn) -> Vector3: return p.eye() + Basis(Vector3.UP, p.yaw) * Vector3(-0.25, 0.1, -0.2)
+static func throw_speed(p: Pawn) -> Vector3: return forward(p.yaw, clampf(p.pitch + 0.22, -1.2, 1.3)) * 17.0 + p.velocity * 0.5
 
 const SEA := 0.0 # still water around the island
 

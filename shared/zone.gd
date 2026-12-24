@@ -16,7 +16,7 @@ func _init(sd: int, arena: Arena) -> void:
 			var a := rng.randf() * TAU
 			var d: float = sqrt(rng.randf()) * (was.z - s[2]) * (0.55 if rings.size() == 1 else 0.9)
 			var c := Vector2(was.x + cos(a) * d, was.y + sin(a) * d)
-			if arena.height(c.x, c.y) > 1.2:
+			if arena.height(c.x, c.y) > 1.2 and (s[2] > 30.0 or arena.open(c.x, c.y)):
 				pick = Vector3(c.x, c.y, s[2])
 				break
 		rings.append(pick)

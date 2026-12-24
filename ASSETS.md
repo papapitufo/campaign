@@ -46,8 +46,17 @@ Outfits, gear and weapons are original and generated in `client/character.gd`.
 | rollershutter_door | model 1k | CC0 | https://polyhaven.com/a/rollershutter_door |
 | portable_generator | model 1k | CC0 | https://polyhaven.com/a/portable_generator |
 | Barrel_01 | model 1k | CC0 | https://polyhaven.com/a/Barrel_01 |
+| leafy_grass | texture 2k | CC0 | https://polyhaven.com/a/leafy_grass |
+| granite_tile | texture 2k | CC0 | https://polyhaven.com/a/granite_tile |
+| marble_01 | texture 1k | CC0 | https://polyhaven.com/a/marble_01 |
+| white_plaster_02 | texture 1k | CC0 | https://polyhaven.com/a/white_plaster_02 |
+| brick_wall_006 | texture 1k | CC0 | https://polyhaven.com/a/brick_wall_006 |
 
 | Asset | Kind | License | Source |
 |---|---|---|---|
 | The Free Firearm Sound Library (single shots cut out, mono) | gun sounds | CC0 | https://opengameart.org/content/the-free-firearm-sound-library |
 | Metal footsteps on concrete | footsteps | CC0 | https://opengameart.org/content/metal-footsteps-on-concrete |
+
+| Data | Used for | Terms | Source |
+|---|---|---|---|
+| NYC Building Footprints (Office of Technology and Innovation) | street layout and relative building heights of Meridian, baked into `shared/midtown.gd` | NYC Open Data, free to use | https://data.cityofnewyork.us/d/5zhs-2jue |

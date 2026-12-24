@@ -27,7 +27,22 @@ var masts: Array = [] # base of each relay mast
 var sites: Array = [] # [x, z, ground height, kind]
 var roads: Array = [] # [from Vector2, to Vector2]
 var inside: Array = [] # [loot position, house index]; these keep their own height
+var ladders: Array = [] # [foot, +Z pointing away from the wall; height of the ledge at the top]
 var decks: Array = [] # [Transform3D with scale] walkways between blocks
+# the city only
+var map := 0 # 0 the harbour, 1 Meridian
+var drop := 95.0 # height players glide in from
+var towers: Array = [] # [foot, size, facade style, has a finished roof]
+var crowns: Array = [] # [what, where]
+var halls: Array = [] # [Transform3D, width, depth, height, skin, arches]
+var arches: Array = [] # [Transform3D, width, height]
+var things: Array = [] # [kind, Transform3D, size]
+var greens: Array = [] # [foot, height, kind]
+var rides: Array = [] # [Transform3D, 0 car / 1 bus, random]
+var posts: Array = [] # [foot, avenue, street, side]
+var rounds_: Array = [] # upright cylinders: [foot, radius, height]
+var nav: AStarGrid2D # street routing for bots; none on the open harbour map
+const CELL := 2.0
 const YARD := Vector2(41, 48) # half-size of the harbour district
 const YARD_H := 3.4
 const FLAT := 25.0 # radius of level ground at each settlement
@@ -37,6 +52,17 @@ var taken: Array[Vector3] = [] # x, z, radius
 
 func build(sd: int) -> void:
 	rng.seed = sd
+	if map == 1:
+		nav = AStarGrid2D.new()
+		var n := int(Rules.HALF / CELL)
+		nav.region = Rect2i(-n, -n, n * 2, n * 2)
+		nav.cell_size = Vector2(CELL, CELL)
+		nav.offset = Vector2(CELL, CELL) / 2
+		nav.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
+		nav.update()
+		City.build(self)
+		_collide()
+		return
 	var noise := FastNoiseLite.new()
 	noise.seed = sd
 	noise.frequency = 0.012
@@ -173,6 +199,8 @@ func _site(c: Vector3, kind: int) -> void:
 			for k in 4:
 				var p := t * Vector3([-11, 0.5, -11, 0.5][k], 0, [-11, -11, 1.5, 1.5][k])
 				tanks.append([p, 4.3, 7.4 if k % 3 else 5.6])
+				var turn := Basis(Vector3.UP, (tanks.size() - 1) * 1.3) # matches the drawn ladder
+				ladders.append([Transform3D(turn, p + turn * Vector3(0, 0, 4.42)), tanks[-1][2]])
 				loot_spots.append(p + t.basis * Vector3(5.8, 0, 3.5))
 			Buildings.house(self, t * Transform3D(Basis.IDENTITY, Vector3(14, 0, -2)), 8.8, 11.8, 2, 11)
 			_box(t, Vector3(-5.2, 0.55, 9.5), Vector3(17, 1.1, 0.4), 11)
@@ -286,6 +314,7 @@ func _collide() -> void:
 		var bs := BoxShape3D.new()
 		bs.size = t.basis.get_scale()
 		_shape(body, bs, Transform3D(t.basis.orthonormalized(), t.origin))
+	for t in rounds_: _tube(body, t[0] + Vector3(0, t[2] / 2, 0), t[1], t[2])
 	for t in tanks: _tube(body, t[0] + Vector3(0, t[2] / 2 - 0.3, 0), t[1], t[2] + 0.6)
 	for t: Transform3D in barrels: _tube(body, t.origin + Vector3(0, 0.44, 0), 0.31, 0.88)
 	for t: Vector3 in masts: _tube(body, t + Vector3(0, 13, 0), 0.7, 27)
@@ -350,10 +379,60 @@ func house_at(p: Vector3) -> int:
 func route(from: Vector3, to: Vector3, to_house: int) -> Array[Vector3]:
 	var out: Array[Vector3] = []
 	var here := house_at(from)
-	if here >= 0 and here != to_house: out.append_array(_door(here, to, true))
-	if to_house >= 0 and here != to_house: out.append_array(_door(to_house, from, false))
+	if here >= 0 and here == to_house: return [to]
+	if here >= 0: out.append_array(_door(here, to, true))
+	var tail: Array[Vector3] = []
+	if to_house >= 0: tail = _door(to_house, from, false)
+	if nav: out.append_array(_streets(from if out.is_empty() else out[-1], to if tail.is_empty() else tail[0]))
+	out.append_array(tail)
 	out.append(to)
 	return out
+
+func _solid(t: Transform3D, at: Vector3, size: Vector3) -> void:
+	solids.append(t * Transform3D(Basis.from_scale(size), at))
+
+# Mark ground as taken, for routing and for placing things
+func block(x: float, z: float, w: float, d: float) -> void:
+	nav.fill_solid_region(Rect2i(Vector2i(floori((x - w / 2 - 0.3) / CELL), floori((z - d / 2 - 0.3) / CELL)), Vector2i.ZERO).expand(Vector2i(ceili((x + w / 2 + 0.3) / CELL), ceili((z + d / 2 + 0.3) / CELL))))
+
+func open(x: float, z: float) -> bool:
+	if nav == null: return true
+	var c := Vector2i(floori(x / CELL), floori(z / CELL))
+	return nav.is_in_boundsv(c) and not nav.is_point_solid(c)
+
+func _free(p: Vector3) -> Vector2i: # nearest open cell
+	var c := Vector2i(floori(p.x / CELL), floori(p.z / CELL))
+	for r in 14:
+		var best := Vector2i.MAX
+		var near := INF
+		for i in range(-r, r + 1):
+			for j in range(-r, r + 1):
+				if maxi(absi(i), absi(j)) != r: continue
+				var q := c + Vector2i(i, j)
+				if nav.is_in_boundsv(q) and not nav.is_point_solid(q) and Vector2(q - c).length() < near:
+					near = Vector2(q - c).length()
+					best = q
+		if best != Vector2i.MAX: return best
+	return Vector2i.ZERO
+
+func _streets(from: Vector3, to: Vector3) -> Array[Vector3]:
+	var pts := nav.get_point_path(_free(from), _free(to), true)
+	var out: Array[Vector3] = []
+	var i := 0
+	while i < pts.size() - 1: # skip ahead to the furthest point in a clear line
+		var j := mini(i + 24, pts.size() - 1)
+		while j > i + 1 and not _line(pts[i], pts[j]): j -= 1
+		out.append(Vector3(pts[j].x, 0, pts[j].y))
+		i = j
+	return out
+
+func _line(a: Vector2, b: Vector2) -> bool:
+	var n := ceili(a.distance_to(b))
+	var side := (b - a).normalized().orthogonal() * 0.5
+	for i in n + 1:
+		var p := a.lerp(b, float(i) / n)
+		if not open(p.x + side.x, p.y + side.y) or not open(p.x - side.x, p.y - side.y): return false
+	return true
 
 func _door(house: int, near: Vector3, leaving: bool) -> Array[Vector3]:
 	var best: Transform3D = houses[house].doors[0]

@@ -10,6 +10,7 @@ var t := 0.0
 var ground_t := 0.0
 var ground_from := Vector3.ZERO
 var top := 0.0
+var tapping := OS.get_cmdline_user_args().has("tap") # crouch on and off every step, hoping to slide forever
 var last := PackedFloat32Array()
 func go(port: int) -> void:
 	net.owner_obj = self
@@ -36,9 +37,9 @@ func _physics_process(dt: float) -> void:
 	t += dt
 	for k in 8: # eight times the legal input rate, with an illegal stick magnitude
 		n += 1
-		net.c_input.rpc_id(1, PackedFloat32Array([n, 0, -50.0, atan2(at.x, at.z) + 0.6 * sin(t * 0.5), 9.0, Rules.BUTTONS & ~Rules.JUMP & ~Rules.AIM & ~Rules.CROUCH, 99999.0]))
+		net.c_input.rpc_id(1, PackedFloat32Array([n, 0, -50.0, atan2(at.x, at.z) + 0.6 * sin(t * 0.5), 9.0, (Rules.BUTTONS & ~Rules.JUMP & ~Rules.AIM & ~Rules.CROUCH) | (Rules.CROUCH if tapping and n % 2 else 0), 99999.0]))
 	net.c_input.rpc_id(1, PackedFloat32Array([n + 1, NAN, INF, 0, 0, 0, 0]))
 	net.c_input.rpc_id(1, PackedFloat32Array([1, 2, 3]))
-	if t > 35:
-		print("CHEATER top ground speed %.1f m/s (legal sprint 7.2) at %s" % [top, at])
+	if t > 70:
+		print("CHEATER top ground speed %.1f m/s (legal: sprint 7.2, slide 8.8) at %s" % [top, at])
 		get_tree().quit()

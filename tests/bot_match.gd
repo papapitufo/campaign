@@ -12,6 +12,7 @@ func _initialize() -> void:
 	sv.finished.connect(_done)
 	_next.call_deferred()
 func _next() -> void:
+	for a in OS.get_cmdline_user_args(): if a.begins_with("map="): sv.map = int(a.trim_prefix("map="))
 	sv.fixed_seed = 100 + left
 	sv.rng.seed = left
 	sv.stats = {"shots": 0, "hits": 0, "max_ms": 0.0, "sum_ms": 0.0, "ticks": 0, "burned": 0, "boom": 0}

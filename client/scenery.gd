@@ -8,6 +8,7 @@ var front: MeshInstance3D
 var env := Environment.new()
 var map_image: ImageTexture
 var trim_far := 150.0
+var town := false
 var heaps := {} # material key -> [mesh, material, transforms], drawn as one batch each
 static var cache := {}
 
@@ -29,16 +30,21 @@ static func noise() -> NoiseTexture2D:
 func build(a: Arena, quality: int) -> void:
 	arena = a
 	trim_far = [90.0, 130.0, 190.0][quality]
-	_light(quality)
+	town = a.map == 1
+	if town: CityLook.light(self, quality)
+	else: _light(quality)
 	_land()
 	_props()
 	_masts()
 	_district(quality)
 	_landmarks(quality)
-	_skyline()
+	if town: CityLook.build(self, quality)
+	else:
+		CityLook.ladders(self, mat("metal_plate_02", Color(0.36, 0.38, 0.42), 2.0))
+		_skyline()
 	_front()
 	_flush()
-	_kelp([900, 1700, 3600][quality])
+	if not town: _kelp([900, 1700, 3600][quality])
 
 func _light(q: int) -> void:
 	var az := 0.5
@@ -113,6 +119,7 @@ func _land() -> void:
 	var st := SurfaceTool.new()
 	st.create_from_arrays(arr)
 	st.generate_tangents()
+	if town: map_image = CityLook.map_image(arena)
 	ground = ShaderMaterial.new()
 	ground.shader = load("res://world/shaders/tidal_ground.gdshader")
 	for pair in [["sand", "damp_beach_sand_02"], ["rock", "low_tide_rocks"]]:
@@ -127,7 +134,7 @@ func _land() -> void:
 	ground.set_shader_parameter("roads", arena.roads.map(func(q): return Vector4(q[0].x, q[0].y, q[1].x, q[1].y)))
 	var mi := MeshInstance3D.new()
 	mi.mesh = st.commit()
-	mi.material_override = ground
+	mi.material_override = CityLook.ground() if town else ground
 	add_child(mi)
 	var pm := PlaneMesh.new()
 	pm.size = Vector2(1600, 1600)
@@ -136,8 +143,8 @@ func _land() -> void:
 	var sm := ShaderMaterial.new()
 	sm.shader = load("res://world/shaders/sea.gdshader")
 	sm.set_shader_parameter("noise_tex", noise())
-	sm.set_shader_parameter("shallow", Color(0.16, 0.24, 0.22))
-	sm.set_shader_parameter("deep", Color(0.012, 0.030, 0.036))
+	sm.set_shader_parameter("shallow", Color(0.12, 0.30, 0.32) if town else Color(0.16, 0.24, 0.22))
+	sm.set_shader_parameter("deep", Color(0.010, 0.070, 0.105) if town else Color(0.012, 0.030, 0.036))
 	sea = MeshInstance3D.new()
 	sea.mesh = pm
 	sea.material_override = sm
@@ -194,6 +201,46 @@ func cloud(at: Vector3) -> void:
 	tw.parallel().tween_property(hold, "position:y", at.y + 1.2, 3.0).set_delay(Rules.SMOKE_T - 4.3)
 	tw.chain().tween_callback(hold.queue_free)
 
+# Slow white steam from a street grating
+func steam(at: Vector3) -> void:
+	var p := CPUParticles3D.new()
+	var q := QuadMesh.new()
+	q.size = Vector2(1.6, 1.6)
+	var m := StandardMaterial3D.new()
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	m.vertex_color_use_as_albedo = true
+	m.albedo_texture = puff()
+	m.proximity_fade_enabled = true
+	q.material = m
+	p.mesh = q
+	p.amount = 14
+	p.lifetime = 4.0
+	p.preprocess = 4.0
+	p.direction = Vector3.UP
+	p.spread = 12
+	p.gravity = Vector3(0.25, 0.1, 0.1)
+	p.initial_velocity_min = 0.7
+	p.initial_velocity_max = 1.2
+	p.angle_max = 360
+	p.scale_amount_min = 0.7
+	p.scale_amount_max = 1.5
+	var g := Gradient.new()
+	g.colors = PackedColorArray([Color(1, 1, 1, 0.0), Color(1, 1, 1, 0.30), Color(1, 1, 1, 0.0)])
+	g.offsets = PackedFloat32Array([0.0, 0.25, 1.0])
+	p.color_ramp = g
+	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	p.visibility_range_end = 90
+	p.position = at
+	add_child(p)
+
+static func puff() -> ImageTexture:
+	if not cache.has("puff"):
+		var img := Image.create(64, 64, false, Image.FORMAT_RGBA8)
+		for y in 64: for x in 64: img.set_pixel(x, y, Color(1, 1, 1, pow(maxf(0.0, 1.0 - Vector2(x - 31.5, y - 31.5).length() / 31.0), 1.6)))
+		cache["puff"] = ImageTexture.create_from_image(img)
+	return cache["puff"]
+
 func set_front(r: Vector3, moving: bool) -> void:
 	front.position = Vector3(r.x, 0, r.y)
 	front.scale = Vector3(maxf(r.z, 0.05), 1, maxf(r.z, 0.05))
@@ -201,12 +248,22 @@ func set_front(r: Vector3, moving: bool) -> void:
 
 # Scan-textured surface from the look-development port. Keep the palette small: each one is a draw batch.
 func mat(id: String, tint: Color, tile := 3.0, puddles := 0.0) -> ShaderMaterial:
-	var k := "port %s%s%.1f%.1f" % [id, tint, tile, puddles]
+	var clean := town
+	if clean: # the same parts list, built from stone, brass and fresh paint
+		match id:
+			"concrete_wall_008": id = "marble_01"; tint = Color(0.94, 0.98, 1.04)
+			"concrete_layers_02": id = "white_plaster_02"; tint = Color(1.25, 1.22, 1.15)
+			"concrete_panels": id = "granite_tile"; tint = Color(2.6, 2.4, 2.1)
+			"rusty_painted_metal": id = "white_plaster_02"; tint = Color(tint.r * 1.5, tint.g * 1.5, tint.b * 1.5)
+			"rusty_metal_02": id = "metal_plate_02"; tint = Color(0.80, 0.56, 0.26)
+			"metal_plate_02": if tint.is_equal_approx(Color(0.36, 0.38, 0.42)): id = "marble_01"; tint = Color(0.88, 0.92, 0.96)
+	var k := "port %s%s%.1f%.1f%s" % [id, tint, tile, puddles, clean]
 	if not cache.has(k):
 		var m := ShaderMaterial.new()
 		m.shader = load("res://world/shaders/port_surface.gdshader")
 		for q in [["tex_a", "diffuse.jpg"], ["tex_n", "nor_gl.jpg"], ["tex_r", "rough.jpg"]]: m.set_shader_parameter(q[0], tex("res://assets/textures/%s/%s" % [id, q[1]]))
-		for q in [["noise_tex", noise()], ["tint", tint], ["tile", tile], ["puddles", puddles], ["tide_line", 5.6], ["crust_amt", 0.06]]: m.set_shader_parameter(q[0], q[1])
+		for q in [["noise_tex", noise()], ["tint", tint], ["tile", tile], ["puddles", puddles], ["tide_line", 5.6], ["crust_amt", 0.0 if clean else 0.06], ["grime", 0.12 if clean else 1.0]]: m.set_shader_parameter(q[0], q[1])
+		if clean: m.set_shader_parameter("tide_line", -60.0)
 		cache[k] = m
 	return cache[k]
 
@@ -255,6 +312,7 @@ func _props() -> void:
 	var skin := [mat("concrete_wall_008", Color(0.74, 0.73, 0.70), 3.0), mat("rusty_painted_metal", Color(0.50, 0.44, 0.36), 2.4)]
 	var built := {10: mat("concrete_wall_008", Color(0.74, 0.73, 0.70), 3.0), 11: mat("concrete_layers_02", Color(0.62, 0.62, 0.60), 3.5), 12: mat("rusty_painted_metal", Color(0.50, 0.44, 0.36), 2.4),
 		20: mat("concrete_panels", Color(0.50, 0.50, 0.49), 3.0), 21: mat("metal_plate_02", Color(0.36, 0.38, 0.42), 2.0), 22: mat("rusty_metal_02", Color(0.50, 0.48, 0.45), 1.6), 23: mat("metal_plate_02", Color(0.30, 0.34, 0.30), 1.4), 24: mat("rusty_painted_metal", CARGO[1], 1.8)}
+	for q in [[30, "marble_01", Color(0.94, 0.98, 1.04), 3.0], [31, "white_plaster_02", Color(0.74, 0.40, 0.28), 3.0], [32, "brick_wall_006", Color(0.95, 0.80, 0.70), 2.4], [33, "white_plaster_02", Color(1.15, 1.05, 0.88), 3.0]]: if town: built[q[0]] = mat(q[1], q[2], q[3])
 	var i := 0
 	for q in arena.boxes:
 		var t: Transform3D = q[0]
@@ -336,7 +394,7 @@ func _model(id: String) -> Array: # [mesh, material] of a single-part model
 	n.free()
 	return out
 
-func _sign(at: Transform3D, words: String, c: Color, size: float, upright := false) -> void:
+func _sign(at: Transform3D, words: String, c: Color, size: float, upright := false, far := 90.0) -> void:
 	var t := Label3D.new()
 	t.text = "\n".join(words.replace(" ", "·").split("")) if upright else words
 	t.font_size = 64
@@ -345,7 +403,7 @@ func _sign(at: Transform3D, words: String, c: Color, size: float, upright := fal
 	t.outline_size = 0
 	t.modulate = Color(c.r * 2, c.g * 2, c.b * 2)
 	t.transform = at
-	t.visibility_range_end = 90
+	t.visibility_range_end = far
 	add_child(t)
 
 # Everything that makes the bare walls of Buildings.house look built and used
@@ -355,7 +413,7 @@ func _district(q: int) -> void:
 	var steel := mat("metal_plate_02", Color(0.36, 0.38, 0.42), 2.0)
 	var dark := mat("metal_plate_02", Color(0.16, 0.17, 0.19), 2.0)
 	var paint := mat("rusty_painted_metal", CARGO[0], 2.5)
-	var panes := [_pane(Color.BLACK, 0.0), _pane(Color(1.0, 0.58, 0.28), 1.6), _pane(Color(0.55, 0.78, 0.92), 1.1)]
+	var panes := [_pane(Color.BLACK, 0.0), _pane(Color(1.0, 0.58, 0.28), 0.5 if town else 1.6), _pane(Color(0.55, 0.78, 0.92), 0.35 if town else 1.1)]
 	var strip := Kit.glow(Color(1.0, 0.68, 0.38), 3.0)
 	var cool := Kit.glow(Color(0.80, 0.92, 1.0), 2.6)
 	var glass := BoxMesh.new()
@@ -396,8 +454,9 @@ func _district(q: int) -> void:
 		for o: Transform3D in h.doors: # frame, canopy and light over each doorway
 			for x in [-0.88, 0.88]: slab(paint, o * Vector3(x, 1.25, 0.03), Vector3(0.16, 2.5, 0.36), o.basis)
 			slab(paint, o * Vector3(0, 2.54, 0.03), Vector3(1.92, 0.18, 0.36), o.basis)
-			slab(steel, o * Vector3(0, 2.95, 0.65), Vector3(2.4, 0.07, 1.2), o.basis)
-			slab(strip, o * Vector3(0, 2.86, 0.85), Vector3(1.1, 0.05, 0.12), o.basis)
+			if h.canopies.has(o):
+				slab(steel, o * Vector3(0, 2.95, 0.65), Vector3(2.4, 0.12, 1.2), o.basis)
+				slab(strip, o * Vector3(0, 2.86, 0.85), Vector3(1.1, 0.05, 0.12), o.basis)
 			slab(dark, o * Vector3(1.35, 1.3, 0.16), Vector3(0.24, 0.34, 0.10), o.basis)
 			slab(Kit.glow(Color(0.35, 1.0, 0.55), 3.0), o * Vector3(1.35, 1.36, 0.22), Vector3(0.10, 0.05, 0.02), o.basis)
 			if r.randf() < [0.2, 0.4, 0.8][q]: _lamp(o * Vector3(0, 2.5, 1.0), Color(1.0, 0.66, 0.36), 2.4, 7.5)
@@ -416,7 +475,7 @@ func _district(q: int) -> void:
 			for k in 2: slab(steel, d.origin + Vector3(0, 0.6 + k * 0.45, z), Vector3(w.x, 0.05, 0.05))
 			for k in 7: slab(steel, d.origin + Vector3(-w.x / 2 + 0.3 + k * (w.x - 0.6) / 6, 0.58, z), Vector3(0.07, 1.0, 0.07))
 		slab(paint, d.origin + Vector3(0, -0.28, 0), Vector3(w.x, 0.30, 0.26))
-	var names := [["BERTH 12", Color(1.0, 0.50, 0.16)], ["PORT OFFICE", Color(0.45, 0.90, 1.0)], ["NIGHT SHIFT BAR", Color(1.0, 0.32, 0.22)], ["DRY DOCK 3", Color(1.0, 0.66, 0.25)], ["ROPE & SALVAGE", Color(0.70, 1.0, 0.55)], ["PUMP HOUSE", Color(0.55, 0.75, 1.0)], ["PARTS", Color(1.0, 0.70, 0.30)], ["CANTEEN", Color(0.60, 0.95, 0.90)]]
+	var names: Array = [["OIL BAR", Color(1.0, 0.45, 0.16)], ["DELI", Color(1.0, 0.25, 0.18)], ["BOOKS", Color(0.45, 0.90, 1.0)], ["ROBOT REPAIR", Color(1.0, 0.66, 0.25)], ["PIZZA", Color(1.0, 0.32, 0.22)], ["JAZZ", Color(0.75, 0.55, 1.0)], ["LAUNDRY", Color(0.55, 0.75, 1.0)], ["HOTEL", Color(1.0, 0.30, 0.45)], ["RECORDS", Color(0.70, 1.0, 0.55)], ["DINER", Color(0.60, 0.95, 0.90)]] if town else [["BERTH 12", Color(1.0, 0.50, 0.16)], ["PORT OFFICE", Color(0.45, 0.90, 1.0)], ["NIGHT SHIFT BAR", Color(1.0, 0.32, 0.22)], ["DRY DOCK 3", Color(1.0, 0.66, 0.25)], ["ROPE & SALVAGE", Color(0.70, 1.0, 0.55)], ["PUMP HOUSE", Color(0.55, 0.75, 1.0)], ["PARTS", Color(1.0, 0.70, 0.30)], ["CANTEEN", Color(0.60, 0.95, 0.90)]]
 	for i in mini(names.size(), arena.houses.size()): # blade signs, readable along the street
 		var h: Dictionary = arena.houses[(i * 5 + 1) % arena.houses.size()]
 		var long: float = String(names[i][0]).length() * 0.235 + 0.2
@@ -424,7 +483,7 @@ func _district(q: int) -> void:
 		slab(steel, at, Vector3(0.56, long, 0.14), h.t.basis)
 		slab(steel, at + h.t.basis * Vector3(-0.45, long * 0.3, 0), Vector3(0.7, 0.05, 0.05), h.t.basis)
 		for f in [0.0, PI]: _sign(Transform3D(h.t.basis * Basis(Vector3.UP, f), at + h.t.basis * Vector3(0, 0, 0.076 if f == 0 else -0.076)), names[i][0], names[i][1], 0.0034, true)
-	_cables(r)
+	if not town: _cables(r)
 	_furniture(steel, dark, paint, cool)
 
 func _furniture(steel: Material, dark: Material, paint: Material, cool: Material) -> void:

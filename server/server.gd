@@ -24,6 +24,7 @@ var patience := 0.0
 var empty_for := 0.0
 var fixed_seed := 0
 var round_no := 0 # stamped on snapshots so late ones from an old match are ignored
+var map := 0 # 0 harbour, 1 Meridian, 2 in turn
 var level := 0 # bot difficulty: 0 easy, 1 normal, 2 hard
 var stats := {"shots": 0, "hits": 0, "max_ms": 0.0, "sum_ms": 0.0, "ticks": 0, "burned": 0}
 signal finished(winner: Pawn)
@@ -55,6 +56,7 @@ func start_match() -> void:
 	round_no = (round_no + 1) % 1000
 	var sd := fixed_seed if fixed_seed != 0 else rng.randi_range(1, 999999)
 	arena = Arena.new()
+	arena.map = map if map < 2 else round_no % 2
 	add_child(arena)
 	arena.build(sd)
 	zone = Zone.new(sd, arena)
@@ -77,7 +79,8 @@ func start_match() -> void:
 		else: p.title = NAMES[i]
 		var a := turn + i * TAU / Rules.MAX_PLAYERS
 		add_child(p)
-		p.position = Vector3(cos(a) * 205, 95, sin(a) * 205)
+		p.arena = arena
+		p.position = Vector3(cos(a) * 205, arena.drop, sin(a) * 205)
 		p.yaw = atan2(cos(a), sin(a))
 		if p.peer == 0: p.brain = Bot.new(self, p, rng.randi())
 		pawns[p.id] = p
@@ -86,7 +89,7 @@ func start_match() -> void:
 	patience = 60.0
 	if people.size() > 0: time = -6.0
 	for peer in people: _send_match(peer, sd)
-	print("MATCH seed=%d humans=%d" % [sd, people.size()])
+	print("MATCH seed=%d map=%d humans=%d" % [sd, arena.map, people.size()])
 	set_meta("seed", sd)
 
 func _send_match(peer: int, sd: int) -> void:
@@ -97,7 +100,7 @@ func _send_match(peer: int, sd: int) -> void:
 		if p.peer == peer: mine = p.id
 	var l := []
 	for k in loot: l.append([k, loot[k][0], loot[k][1]])
-	net.s_event.rpc_id(peer, "match", [sd, mine, who, l, time, round_no])
+	net.s_event.rpc_id(peer, "match", [sd, mine, who, l, time, round_no, arena.map])
 
 func tell(kind: String, data: Array) -> void:
 	for peer in people: net.s_event.rpc_id(peer, kind, data)
@@ -192,7 +195,7 @@ func _physics_process(dt: float) -> void:
 			_hurt(p, zone.damage(time) * 0.5, null, -1, p.position)
 	var now := {}
 	for p: Pawn in pawns.values():
-		if p.alive and not p.gliding: now[p.id] = [p.position, p.crouched]
+		if p.alive and not p.gliding: now[p.id] = [p.position, p.crouched, p.lean()]
 	trail.append([time, now])
 	if trail.size() > 30: trail.pop_front()
 	_fly(dt)
@@ -231,6 +234,9 @@ func _act(p: Pawn, i: PackedFloat32Array) -> void:
 			p.hp = minf(100, p.hp + 45)
 			p.balms -= 1
 	if p.gliding: return
+	if p.busy():
+		_auto_pickup(p)
+		return
 	_auto_pickup(p)
 	if pressed & Rules.SWAP and p.slots[1 - p.slot][0] >= 0:
 		p.slot = 1 - p.slot
@@ -247,8 +253,8 @@ func _act(p: Pawn, i: PackedFloat32Array) -> void:
 		p.cool = 60.0 / gun.rpm
 		p.heal_left = 0
 		_shoot(p, s[0] + s[3] * 16, i[6])
-	if pressed & Rules.FRAG and p.frags > 0 and p.cool <= 0.4: _throw(p, 0)
-	elif pressed & Rules.SMOKE and p.smokes > 0 and p.cool <= 0.4: _throw(p, 1)
+	if pressed & Rules.FRAG and p.frags > 0: _throw(p, 0)
+	elif pressed & Rules.SMOKE and p.smokes > 0: _throw(p, 1)
 
 func _auto_pickup(p: Pawn) -> void:
 	if (tick + p.id) % 6 != 0: return
@@ -309,14 +315,14 @@ func _take_gun(p: Pawn) -> void:
 	p.cool = 0.35
 
 # Closest hit of a ray against one player: 0 miss, 1 body, 2 head; and the distance.
-static func hit_test(from: Vector3, dir: Vector3, feet: Vector3, low: bool) -> Array:
+static func hit_test(from: Vector3, dir: Vector3, feet: Vector3, low: bool, lean := Vector3.ZERO) -> Array:
 	var top := 1.15 if low else 1.6
-	var oc := from - (feet + Vector3(0, top + 0.02, 0))
+	var oc := from - (feet + lean + Vector3(0, top + 0.02, 0))
 	var bq := oc.dot(dir)
 	var disc := bq * bq - (oc.length_squared() - 0.19 * 0.19)
 	if disc > 0 and -bq > 0: return [2, -bq - sqrt(disc)]
 	var a := feet + Vector3(0, 0.25, 0)
-	var c := feet + Vector3(0, top - 0.28, 0)
+	var c := feet + lean * 0.75 + Vector3(0, top - 0.28, 0)
 	var pts := Geometry3D.get_closest_points_between_segments(from, from + dir * 400.0, a, c)
 	if pts[0].distance_to(pts[1]) < 0.33: return [1, maxf(0, from.distance_to(pts[0]) - 0.2)]
 	return [0, 0.0]
@@ -366,7 +372,7 @@ func _fly(dt: float) -> void:
 			if id == p.id or not pawns.has(id) or not pawns[id].alive: continue
 			var feet: Vector3 = past[id][0]
 			if feet.distance_squared_to(from) > (long + 3.0) * (long + 3.0): continue
-			var h := hit_test(from, dir, feet, past[id][1])
+			var h := hit_test(from, dir, feet, past[id][1], past[id][2])
 			if h[0] > 0 and h[1] < reach:
 				reach = h[1]
 				who = id
@@ -392,10 +398,10 @@ func _fly(dt: float) -> void:
 func _throw(p: Pawn, kind: int) -> void:
 	if kind == 0: p.frags -= 1
 	else: p.smokes -= 1
-	p.cool = 0.6
+	p.cool = maxf(p.cool, 0.6)
 	p.heal_left = 0
-	var vel := Rules.forward(p.yaw, clampf(p.pitch + 0.22, -1.2, 1.3)) * 17.0 + p.velocity * 0.5
-	var from := p.eye() + Basis(Vector3.UP, p.yaw) * Vector3(-0.25, 0.1, -0.2)
+	var vel := Rules.throw_speed(p)
+	var from := Rules.throw_from(p)
 	cans.append([p, kind, from, vel, Rules.FUSE])
 	tell("can", [p.id, kind, from, vel])
 
@@ -472,15 +478,15 @@ func _snapshots() -> void:
 			if q.peer == peer: p = q
 		var o := PackedFloat32Array([time, 0, left + round_no * 100])
 		var at := Vector3(0, 0, 0)
-		if p == null: o.resize(29)
+		if p == null: o.resize(Rules.OWN)
 		else:
 			at = p.position
 			o[1] = p.ack
 			o.append_array(PackedFloat32Array([int(p.alive), at.x, at.y, at.z, p.velocity.x, p.velocity.y, p.velocity.z, int(p.grounded), int(p.gliding), p.hp, p.armor, p.balms, p.slot,
-				p.slots[0][0], p.slots[0][1], p.slots[0][2], p.slots[1][0], p.slots[1][1], p.slots[1][2], p.reload_left, p.heal_left, p.kills, p.slots[0][3], p.slots[1][3], p.frags, p.smokes]))
+				p.slots[0][0], p.slots[0][1], p.slots[0][2], p.slots[1][0], p.slots[1][1], p.slots[1][2], p.reload_left, p.heal_left, p.kills, p.slots[0][3], p.slots[1][3], p.frags, p.smokes, p.climb_left, p.climb_time, p.climb_from.x, p.climb_from.y, p.climb_from.z, p.climb_to.x, p.climb_to.y, p.climb_to.z, p.slide_rest]))
 		for q: Pawn in pawns.values():
 			if q == p or not q.alive: continue
 			if p != null and p.alive and q.position.distance_to(at) > 260: continue # never reveal far players
-			var f := int(q.grounded) | int(q.gliding) << 1 | int(q.crouched) << 2 | int(q.aiming) << 3 | int(q.reload_left > 0) << 4
+			var f := int(q.grounded) | int(q.gliding) << 1 | int(q.crouched) << 2 | int(q.aiming) << 3 | int(q.reload_left > 0) << 4 | int(q.climb_left > 0) << 5 | int(q.on_ladder) << 6
 			o.append_array(PackedFloat32Array([q.id, q.position.x, q.position.y, q.position.z, q.yaw, q.pitch, f, q.slots[q.slot][0] + q.slots[q.slot][3] * 16]))
 		net.s_snap.rpc_id(peer, o)

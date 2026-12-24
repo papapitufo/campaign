@@ -59,6 +59,7 @@ func _process(dt: float) -> void:
 	map.visible = g.scenery != null
 	if g.scenery:
 		map.texture = g.scenery.map_image
+		map.material.set_shader_parameter("painted", 1.0 if g.scenery.town else 0.0)
 		var r: Vector3 = g.zone.ring(g.now)
 		map.material.set_shader_parameter("ring", Vector3(r.x + Rules.HALF, r.y + Rules.HALF, r.z) / (Rules.HALF * 2))
 	over.queue_redraw()
@@ -115,7 +116,7 @@ func _draw() -> void:
 		var r := size.y * 0.455
 		text(mid + Vector2(r * 0.40, r * 0.52), "%dx%s" % [int(g.power), ("   right stick click" if g.controls.using_pad else "   V") if o.stat.get("scope", []).size() > 1 else ""], 22)
 		text(mid + Vector2(r * 0.40, r * 0.52 + 30), "%d m" % roundi(g.reach) if g.reach > 0 else "-- m", 26)
-	elif not g.pawn.gliding:
+	elif not g.pawn.busy():
 		var gap: float = 5.0 + g.bloom * 9.0
 		var c := GOLD if g.on_target else INK
 		for d in [Vector2.UP, Vector2.DOWN, Vector2.LEFT, Vector2.RIGHT]: draw_line(mid + d * gap, mid + d * (gap + 11), c, 3)
@@ -137,9 +138,11 @@ func _draw() -> void:
 	var pad: bool = g.controls.using_pad
 	var tip := ""
 	if g.pawn.gliding: tip = "Left stick turns.  Right stick: look down to dive, up to float" if pad else "A and D turn.  Look down to dive, up to float"
+	elif g.controls.winding >= 0: tip = "Release to throw.  [%s]  Put away" % ("B" if pad else "C")
 	elif g.near_gun > 0 and g.loot.has(g.near_gun): tip = "[%s]  Take %s" % ["X" if pad else "E", _gun_name(g.loot[g.near_gun].type)]
 	elif o.reload_left > 0: tip = "Reloading"
 	elif o.hp < 60 and o.balms > 0 and o.heal_left <= 0: tip = "[%s]  Use repair cell" % ("D-pad up" if pad else "H")
+	elif g.can_climb != "": tip = "[%s]  %s" % ["A" if pad else "Space", g.can_climb]
 	text(Vector2(0, mid.y + 150), tip, 28, INK, HORIZONTAL_ALIGNMENT_CENTER, size.x)
 
 func _gun_name(t: int) -> String:

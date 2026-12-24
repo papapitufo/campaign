@@ -12,6 +12,8 @@ var target := ["127.0.0.1", Rules.PORT]
 var tries := 0
 var quality := 1
 var level := 0
+var map := 1
+const MAP_NAMES := ["The Harbour", "Meridian (city)", "Both in turn"]
 var shot_n := 0
 var elapsed := 0.0
 var frames: Array[float] = []
@@ -30,6 +32,7 @@ func _ready() -> void:
 		var sv := Server.new()
 		sv.net = net
 		sv.solo = args.has("solo")
+		sv.map = clampi(int(args.get("map", "0")), 0, 2)
 		sv.level = clampi(int(args.get("bots", "0")), 0, 2)
 		net.owner_obj = sv
 		add_child(sv)
@@ -51,7 +54,8 @@ func _ready() -> void:
 		if not InputMap.action_has_event(pair[0], e): InputMap.action_add_event(pair[0], e)
 	quality = int(args.get("quality", "1"))
 	level = int(args.get("bots", "0"))
-	if not args.has("auto") or args.has("full"): get_window().mode = Window.MODE_FULLSCREEN
+	map = clampi(int(args.get("map", str(Controls.new().map))), 0, 2)
+	if not args.has("auto") or args.has("full"): _place_window(Controls.new())
 	else: DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	multiplayer.connected_to_server.connect(func(): _hello())
 	multiplayer.connection_failed.connect(_retry)
@@ -62,9 +66,18 @@ func _ready() -> void:
 	var t := Time.get_ticks_msec()
 	Sounds.load_all()
 	Avatar.prepare(self)
-	print("PREPARED in %d ms; gamepads: %s" % [Time.get_ticks_msec() - t, Input.get_connected_joypads().map(func(d): return "%s known=%s" % [Input.get_joy_name(d), Input.is_joy_known(d)])])
+	print("PREPARED in %d ms; gamepads: %s" % [Time.get_ticks_msec() - t, Input.get_connected_joypads().map(func(d): return "%s known=%s vibration=%s" % [Input.get_joy_name(d), Input.is_joy_known(d), Input.has_joy_vibration(d)])])
 	note.text = pad_line()
 	Input.joy_connection_changed.connect(func(_d, _c): note.text = pad_line())
+	if args.has("screentest"): # moves to every monitor and back
+		var c := Controls.new()
+		for i in DisplayServer.get_screen_count() + 1:
+			c.screen = i % DisplayServer.get_screen_count()
+			await _place_window(c)
+			await get_tree().create_timer(1.5).timeout
+			print("SCREENTEST wanted %d got %d mode %d size %s" % [c.screen + 1, get_window().current_screen + 1, get_window().mode, get_window().size])
+		get_viewport().get_texture().get_image().save_png(args.screentest)
+		get_tree().quit()
 	if args.has("solo"): _solo()
 	elif args.has("connect"): _connect(args.connect, int(args.get("port", str(Rules.PORT))))
 
@@ -119,8 +132,8 @@ func pad_line() -> String:
 func _button(t: String, f: Callable) -> Button:
 	var b := Button.new()
 	b.text = t
-	b.custom_minimum_size = Vector2(460, 50)
-	b.add_theme_font_size_override("font_size", 25)
+	b.custom_minimum_size = Vector2(460, 44)
+	b.add_theme_font_size_override("font_size", 23)
 	b.pressed.connect(f)
 	box.add_child(b)
 	return b
@@ -129,6 +142,26 @@ func _clear() -> void:
 	for c in box.get_children():
 		box.remove_child(c)
 		if c != note and c != ip and c != who: c.queue_free()
+
+# Put the game on the chosen monitor. A full-screen window cannot be moved, so it leaves full screen first.
+func _place_window(c: Controls) -> void:
+	var w := get_window()
+	var n := c.screen if c.screen >= 0 and c.screen < DisplayServer.get_screen_count() else DisplayServer.get_primary_screen()
+	if c.screen < 0: # nothing chosen yet: prefer a landscape monitor over a portrait one
+		for i in DisplayServer.get_screen_count():
+			var had := DisplayServer.screen_get_size(n)
+			var size := DisplayServer.screen_get_size(i)
+			if had.x < had.y and size.x > size.y: n = i
+	if w.mode != Window.MODE_WINDOWED:
+		w.mode = Window.MODE_WINDOWED
+		await get_tree().create_timer(1.0).timeout # macOS animates out of full screen
+	var area := DisplayServer.screen_get_usable_rect(n)
+	w.size = Vector2i(Vector2(area.size) * 0.8)
+	w.position = area.position + (area.size - w.size) / 2
+	if not c.windowed:
+		await get_tree().create_timer(0.2).timeout
+		w.mode = Window.MODE_FULLSCREEN
+	print("WINDOW on screen %d of %d, mode %d" % [w.current_screen + 1, DisplayServer.get_screen_count(), w.mode])
 
 func _named(t: String) -> void:
 	prefs.title = t.strip_edges() if t.strip_edges() != "" else "You"
@@ -146,7 +179,7 @@ func _menu(message := "", keep := "") -> void:
 		center.name = "Center"
 		center.set_anchors_preset(Control.PRESET_FULL_RECT)
 		menu.add_child(center)
-		box.add_theme_constant_override("separation", 9)
+		box.add_theme_constant_override("separation", 7)
 		center.add_child(box)
 		note.add_theme_font_size_override("font_size", 22)
 		note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -159,7 +192,7 @@ func _menu(message := "", keep := "") -> void:
 	var title := Label.new()
 	title.text = "CAMPAIGN"
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 92)
+	title.add_theme_font_size_override("font_size", 70)
 	title.add_theme_color_override("font_color", Color(1.0, 0.72, 0.28))
 	box.add_child(title)
 	var first: Button
@@ -188,6 +221,11 @@ func _menu(message := "", keep := "") -> void:
 			c.save()
 			_menu("", "Paint"))
 		_show_robot.call_deferred(c)
+		_button("Map: " + MAP_NAMES[map], func():
+			map = (map + 1) % 3
+			c.map = map
+			c.save()
+			_menu("", "Map"))
 		_button("Bots: " + ["Easy", "Normal", "Hard"][level], func():
 			level = (level + 1) % 3
 			_menu("", "Bots"))
@@ -196,6 +234,19 @@ func _menu(message := "", keep := "") -> void:
 			_menu("", "Graphics"))
 	else:
 		first = _button("Resume", _resume)
+	var count := DisplayServer.get_screen_count()
+	if count > 1:
+		_button("Monitor: %d of %d" % [get_window().current_screen + 1, count], func():
+			c.screen = (get_window().current_screen + 1) % count
+			c.save()
+			await _place_window(c)
+			_menu("", "Monitor"))
+	_button("Window: " + ("Movable" if c.windowed else "Full screen"), func():
+		c.windowed = not c.windowed
+		c.screen = get_window().current_screen
+		c.save()
+		await _place_window(c)
+		_menu("", "Window"))
 	_button("Look speed: %d%%" % roundi(c.sens * 100), func():
 		c.sens = 0.5 if c.sens >= 1.99 else c.sens + 0.25
 		c.save()
@@ -204,6 +255,12 @@ func _menu(message := "", keep := "") -> void:
 		c.invert = not c.invert
 		c.save()
 		_menu("", "Invert"))
+	_button("Vibration: " + ["Off", "Light", "Normal", "Strong"][c.buzz], func():
+		c.buzz = (c.buzz + 1) % 4
+		c.save()
+		c.using_pad = true
+		c.recoil(Rules.GUNS[4]) # feel the choice at once
+		_menu("", "Vibration"))
 	_button("Quit" if game == null else "Leave match", func():
 		if game: _leave("")
 		else: get_tree().quit())
@@ -222,7 +279,7 @@ func _resume() -> void:
 func _spawn_server(solo: bool, port: int) -> void:
 	var a := ["--headless"]
 	if not OS.has_feature("template"): a.append_array(["--path", ProjectSettings.globalize_path("res://")]) # an exported game carries its own files
-	a.append_array(["--", "server", "port=%d" % port, "bots=%d" % level])
+	a.append_array(["--", "server", "port=%d" % port, "bots=%d" % level, "map=%d" % map])
 	if solo: a.append("solo")
 	server_pid = OS.create_process(OS.get_executable_path(), a)
 
@@ -330,7 +387,9 @@ func _process(dt: float) -> void:
 	_pad_axis(JOY_AXIS_RIGHT_X, 0.35 if fmod(t, 11) > 9.5 else 0.0)
 	_pad_axis(JOY_AXIS_TRIGGER_RIGHT, 1.0 if game.on_target and fmod(t, 0.4) < 0.2 else 0.0)
 	_pad_axis(JOY_AXIS_TRIGGER_LEFT, 1.0 if game.on_target else 0.0)
-	_pad_button(JOY_BUTTON_A, fmod(t, 6) < 0.1)
+	_pad_button(JOY_BUTTON_A, fmod(t, 3) < 0.7)
+	_pad_button(JOY_BUTTON_RIGHT_SHOULDER, fmod(t, 9) < 1.2)
+	_pad_button(JOY_BUTTON_B, fmod(t, 7) > 6.9)
 	_pad_button(JOY_BUTTON_X, fmod(t, 1.0) < 0.1)
 	_pad_button(JOY_BUTTON_LEFT_STICK, fmod(t, 4) < 0.1)
 	if args.has("bench"): # same 3D pixel load as a 1920x1080 screen, whatever the window size

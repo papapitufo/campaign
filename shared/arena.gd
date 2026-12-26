@@ -38,7 +38,9 @@ var halls: Array = [] # [Transform3D, width, depth, height, skin, arches]
 var arches: Array = [] # [Transform3D, width, height]
 var things: Array = [] # [kind, Transform3D, size]
 var greens: Array = [] # [foot, height, kind]
-var rides: Array = [] # [Transform3D, 0 car / 1 bus, random]
+var rides: Array = [] # where cars stand at the start: [Transform3D, kind, random]
+var cars := Cars.new()
+var folk: Array = [] # townsfolk, who only stand about: [Transform3D, what they do, trade, random]
 var posts: Array = [] # [foot, avenue, street, side]
 var rounds_: Array = [] # upright cylinders: [foot, radius, height]
 var nav: AStarGrid2D # street routing for bots; none on the open harbour map
@@ -108,6 +110,19 @@ func build(sd: int) -> void:
 	barrels = barrels.filter(clear.bind(1.7))
 	barriers = barriers.filter(clear.bind(2.4))
 	haulers = haulers.filter(clear.bind(5.0))
+	var cr := RandomNumberGenerator.new() # a few cars still run here: two beside every road
+	cr.seed = sd + 77
+	for q in roads:
+		for part in [0.42, 0.78]:
+			var g: Vector2 = q[0].lerp(q[1], part)
+			var way: Vector2 = (q[1] - q[0]).normalized()
+			g += way.orthogonal() * (2.2 if part < 0.5 else -2.2)
+			var spot := Vector3(g.x, height(g.x, g.y), g.y)
+			if spot.y < 1.0 or yard_gap(g.x, g.y) < 5.0 or not clear.call(Transform3D(Basis.IDENTITY, spot), 5.0): continue
+			if haulers.any(func(h): return h.origin.distance_to(spot) < 7.5) or barriers.any(func(h): return h.origin.distance_to(spot) < 4.0) or barrels.any(func(h): return h.origin.distance_to(spot) < 3.5): continue
+			if boxes.any(func(h): return h[0].origin.distance_to(spot) < 3.0 + h[0].basis.get_scale().length() / 2): continue
+			var tilt := atan2(height(g.x + way.x * 1.4, g.y + way.y * 1.4) - height(g.x - way.x * 1.4, g.y - way.y * 1.4), 2.8)
+			rides.append([Transform3D(Basis(Vector3.UP, atan2(-way.x, -way.y)) * Basis(Vector3.RIGHT, tilt), spot), [Cars.SUV, Cars.VAN, Cars.SUV, Cars.SEDAN][cr.randi() % 4], cr.randi()])
 	_collide()
 
 # Distance outside the district, 0 within it
@@ -351,6 +366,7 @@ func _collide() -> void:
 		cy.height = s[1]
 		_shape(body, cy, s[0] * Transform3D(Basis.IDENTITY, Vector3(0, s[1] / 2, 0)))
 	add_child(body)
+	for q in rides: cars.add(self, q[0], q[1], q[2])
 
 func _tube(body: StaticBody3D, at: Vector3, r: float, h: float) -> void:
 	var cy := CylinderShape3D.new()
@@ -372,7 +388,7 @@ func _shape(body: StaticBody3D, sh: Shape3D, t: Transform3D) -> void:
 func house_at(p: Vector3) -> int:
 	for i in houses.size():
 		var q: Vector3 = (houses[i].t as Transform3D).affine_inverse() * p
-		if absf(q.x) < houses[i].w / 2 and absf(q.z) < houses[i].d / 2 and q.y > -1.0 and q.y < houses[i].floors * Buildings.H - 0.5: return i
+		if absf(q.x) < houses[i].w / 2 and absf(q.z) < houses[i].d / 2 and q.y > -1.0 and q.y < houses[i].get("tall", houses[i].floors * Buildings.H) - 0.5: return i
 	return -1
 
 # Walking points between two places, through doors where a building is in the way.

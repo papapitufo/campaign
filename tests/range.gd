@@ -5,6 +5,7 @@ var g := Game.new()
 var at := Vector3.ZERO
 var gun := 4
 var fits := 0
+var bomb := 0
 var gliding := false
 var foes := []
 var dir := ""
@@ -18,8 +19,14 @@ func click(b: JoyButton) -> void:
 		var e := InputEventJoypadButton.new(); e.button_index = b; e.pressed = d; Input.parse_input_event(e)
 		for i in 4: await get_tree().process_frame
 func snap() -> void:
-	var d := PackedFloat32Array([g.clock(), 0, 1600 / 100 + 100, 1, at.x, at.y, at.z, 0, 0, 0, 1, int(gliding), 100, 50, 1, 1, 0, 12, 48, gun, Rules.GUNS[gun].mag, 20, 0, 0, 0, 0, fits, 2, 2, 0, 1, 0, 0, 0, 0, 0, 0, 0])
-	for k in foes.size(): d.append_array(PackedFloat32Array([k + 2, foes[k].x, foes[k].y, foes[k].z, k * 1.3, 0, 1, 2]))
+	var d := PackedFloat32Array(); d.resize(Rules.OWN); d.fill(0)
+	var head := [g.clock(), 0, 116, 1, at.x, at.y, at.z, 0, 0, 0, 1, int(gliding), 100, 50, 1, 0, 1, 0, 0, 0, 2, 2, 2, 1, bomb, 0, 1]
+	for k in head.size(): d[k] = head[k]
+	d[34] = -1
+	for k in 6: d[37 + k * 4] = -1
+	d[37] = 0; d[38] = 12; d[39] = 48
+	d[41] = gun; d[42] = Rules.GUNS[gun].mag; d[43] = 20; d[44] = fits
+	for k in foes.size(): d.append_array(PackedFloat32Array([k + 2, foes[k].x, foes[k].y, foes[k].z, k * 1.3, 0, 1, 2, -1, 0]))
 	g._take_snap(d)
 func wait(s: float) -> void:
 	var end := g.clock() + s
@@ -56,11 +63,12 @@ func _ready() -> void:
 	g.yaw = 0.0; g.pitch = -0.01; g.now = 10.0
 	await wait(1.2); await still("hip")
 	# throw held ready, then thrown: does it land where the circle was?
-	for q in [[JOY_BUTTON_RIGHT_SHOULDER, "frag", 0.10], [JOY_BUTTON_LEFT_SHOULDER, "smoke", -0.15]]:
+	for q in [[JOY_BUTTON_RIGHT_SHOULDER, "frag", 0.10, 0], [JOY_BUTTON_LEFT_SHOULDER, "smoke", -0.15, 0], [JOY_BUTTON_RIGHT_SHOULDER, "skipper", 0.05, 2], [JOY_BUTTON_RIGHT_SHOULDER, "kettle", 0.2, 3]]:
+		bomb = q[3]
 		g.pitch = q[2]; hold(q[0], true); await wait(0.5); await still("arc_" + q[1])
 		var spot: Vector3 = g.arc.spot.position; g.cans.clear(); hold(q[0], false); await wait(0.1)
 		if g.cans.is_empty(): print("THROW nothing left the hand"); continue
-		await wait(Rules.FUSE - 0.15); print("THROW %s landed %.2f m from the circle" % [q[1], g.cans[0][0].position.distance_to(spot)]); await wait(1.0)
+		await wait(Rules.BOMBS[0].fuse - 0.15); print("THROW %s landed %.2f m from the circle" % [q[1], g.cans[0][0].position.distance_to(spot)]); await wait(1.0)
 	if only_arc: get_tree().quit(); return
 	axis(JOY_AXIS_TRIGGER_LEFT, 1.0); await wait(0.6)
 	var to: Vector3 = foes[0] + Vector3(0, 1.1, 0) - g.pawn.aim_origin(); g.yaw = atan2(-to.x, -to.z); g.pitch = atan2(to.y, Vector2(to.x, to.z).length())

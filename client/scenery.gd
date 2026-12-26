@@ -42,8 +42,15 @@ func build(a: Arena, quality: int) -> void:
 	else:
 		CityLook.ladders(self, mat("metal_plate_02", Color(0.36, 0.38, 0.42), 2.0))
 		_skyline()
+	for c in arena.cars.list:
+		var v := CarView.new()
+		add_child(v)
+		v.setup(c, town)
+		car_views.append(v)
 	_front()
 	_flush()
+	_dry()
+	if town: _cast()
 	if not town: _kelp([900, 1700, 3600][quality])
 
 func _light(q: int) -> void:
@@ -267,6 +274,45 @@ func mat(id: String, tint: Color, tile := 3.0, puddles := 0.0) -> ShaderMaterial
 		cache[k] = m
 	return cache[k]
 
+var car_views: Array = []
+var folk := {} # townsfolk now about: number -> Folk
+
+const CAST := {"clerk": 4, "cook": 2, "waiter": 2, "porter": 2, "office": 4, "shopper": 5}
+var idle := {} # trade -> townsfolk without a place right now
+var folk_turn := 0
+func show_folk(dt: float, eye: Vector3) -> void: # a small cast, made while loading, plays whoever is nearby
+	for i in folk.keys():
+		if eye.distance_to((arena.folk[i][0] as Transform3D).origin) > 58.0:
+			folk[i].visible = false
+			idle[folk[i].trade].append(folk[i])
+			folk.erase(i)
+		else: folk[i].show_state(dt, eye)
+	if idle.is_empty(): return
+	for n in mini(24, arena.folk.size()): # look through a few places each frame
+		folk_turn = (folk_turn + 1) % arena.folk.size()
+		var p: Array = arena.folk[folk_turn]
+		if folk.has(folk_turn) or idle[p[2]].is_empty() or eye.distance_to((p[0] as Transform3D).origin) > 46.0: continue
+		var f: Folk = idle[p[2]].pop_back()
+		f.enter(p[0], p[1])
+		folk[folk_turn] = f
+
+func _cast() -> void:
+	var die := 3
+	for trade in CAST:
+		idle[trade] = []
+		for k in CAST[trade]:
+			die += 7
+			var f := Folk.new()
+			add_child(f)
+			f.setup(trade, die)
+			idle[trade].append(f)
+
+func noise_at(at: Vector3, reach: float) -> void: # shots and blasts send people ducking
+	for f in folk.values(): f.hear(at, reach)
+
+func show_cars(dt: float) -> void:
+	for v in car_views: v.show_state(dt)
+
 const CELL := 64.0 # batches are split into map squares so whatever is out of view is skipped
 func put(m: Material, t: Transform3D, mesh: Mesh = null) -> void:
 	var w := t.basis.get_scale()
@@ -274,6 +320,40 @@ func put(m: Material, t: Transform3D, mesh: Mesh = null) -> void:
 	var k := [m, mesh, floori(t.origin.x / CELL), floori(t.origin.z / CELL), fine]
 	if not heaps.has(k): heaps[k] = []
 	heaps[k].append(t)
+
+# Plain coloured parts, all in one batch per small map square whatever their colour. For the insides of buildings: no shadow, not drawn from afar.
+var dabs := {}
+const ROOM := 32.0
+func daub(c: Color, t: Transform3D, mesh: Mesh = null) -> void:
+	var k := [mesh, floori(t.origin.x / ROOM), floori(t.origin.z / ROOM)]
+	if not dabs.has(k): dabs[k] = [[], []]
+	dabs[k][0].append(t)
+	dabs[k][1].append(c)
+
+func dab(c: Color, at: Vector3, size: Vector3, turn := Basis.IDENTITY) -> void: daub(c, Transform3D(turn * Basis.from_scale(size), at))
+
+func _dry() -> void:
+	var m := StandardMaterial3D.new()
+	m.vertex_color_use_as_albedo = true
+	m.vertex_color_is_srgb = true
+	m.roughness = 0.62
+	var cube := BoxMesh.new()
+	for k in dabs:
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_colors = true
+		mm.mesh = k[0] if k[0] else cube
+		mm.instance_count = dabs[k][0].size()
+		for i in mm.instance_count:
+			mm.set_instance_transform(i, dabs[k][0][i])
+			mm.set_instance_color(i, dabs[k][1][i])
+		var n := MultiMeshInstance3D.new()
+		n.multimesh = mm
+		n.material_override = m
+		n.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		n.visibility_range_end = 62.0
+		add_child(n)
+	dabs.clear()
 
 func slab(m: Material, at: Vector3, size: Vector3, turn := Basis.IDENTITY) -> void:
 	put(m, Transform3D(turn * Basis.from_scale(size), at))
@@ -312,7 +392,7 @@ func _props() -> void:
 	var skin := [mat("concrete_wall_008", Color(0.74, 0.73, 0.70), 3.0), mat("rusty_painted_metal", Color(0.50, 0.44, 0.36), 2.4)]
 	var built := {10: mat("concrete_wall_008", Color(0.74, 0.73, 0.70), 3.0), 11: mat("concrete_layers_02", Color(0.62, 0.62, 0.60), 3.5), 12: mat("rusty_painted_metal", Color(0.50, 0.44, 0.36), 2.4),
 		20: mat("concrete_panels", Color(0.50, 0.50, 0.49), 3.0), 21: mat("metal_plate_02", Color(0.36, 0.38, 0.42), 2.0), 22: mat("rusty_metal_02", Color(0.50, 0.48, 0.45), 1.6), 23: mat("metal_plate_02", Color(0.30, 0.34, 0.30), 1.4), 24: mat("rusty_painted_metal", CARGO[1], 1.8)}
-	for q in [[30, "marble_01", Color(0.94, 0.98, 1.04), 3.0], [31, "white_plaster_02", Color(0.74, 0.40, 0.28), 3.0], [32, "brick_wall_006", Color(0.95, 0.80, 0.70), 2.4], [33, "white_plaster_02", Color(1.15, 1.05, 0.88), 3.0]]: if town: built[q[0]] = mat(q[1], q[2], q[3])
+	for q in [[30, "sandstone_blocks_08", Color(0.98, 1.06, 1.19), 3.6], [31, "brick_wall_001", Color(1.25, 1.02, 0.92), 2.4], [32, "brick_wall_09", Color(1.10, 0.86, 0.74), 2.6], [33, "white_plaster_02", Color(1.10, 1.09, 1.05), 4.0]]: if town: built[q[0]] = mat(q[1], q[2], q[3])
 	var i := 0
 	for q in arena.boxes:
 		var t: Transform3D = q[0]
@@ -430,6 +510,7 @@ func _district(q: int) -> void:
 		if r.randf() < 0.10: put(ac[1], w * Transform3D(Basis(Vector3.UP, 0), Vector3(0, -0.72, 0.42)), ac[0])
 	var n := 0
 	for h in arena.houses:
+		if h.has("plan"): continue
 		var t: Transform3D = h.t
 		var w: float = h.w
 		var d: float = h.d
@@ -478,6 +559,7 @@ func _district(q: int) -> void:
 	var names: Array = [["OIL BAR", Color(1.0, 0.45, 0.16)], ["DELI", Color(1.0, 0.25, 0.18)], ["BOOKS", Color(0.45, 0.90, 1.0)], ["ROBOT REPAIR", Color(1.0, 0.66, 0.25)], ["PIZZA", Color(1.0, 0.32, 0.22)], ["JAZZ", Color(0.75, 0.55, 1.0)], ["LAUNDRY", Color(0.55, 0.75, 1.0)], ["HOTEL", Color(1.0, 0.30, 0.45)], ["RECORDS", Color(0.70, 1.0, 0.55)], ["DINER", Color(0.60, 0.95, 0.90)]] if town else [["BERTH 12", Color(1.0, 0.50, 0.16)], ["PORT OFFICE", Color(0.45, 0.90, 1.0)], ["NIGHT SHIFT BAR", Color(1.0, 0.32, 0.22)], ["DRY DOCK 3", Color(1.0, 0.66, 0.25)], ["ROPE & SALVAGE", Color(0.70, 1.0, 0.55)], ["PUMP HOUSE", Color(0.55, 0.75, 1.0)], ["PARTS", Color(1.0, 0.70, 0.30)], ["CANTEEN", Color(0.60, 0.95, 0.90)]]
 	for i in mini(names.size(), arena.houses.size()): # blade signs, readable along the street
 		var h: Dictionary = arena.houses[(i * 5 + 1) % arena.houses.size()]
+		if h.has("plan"): continue
 		var long: float = String(names[i][0]).length() * 0.235 + 0.2
 		var at: Vector3 = h.t * Vector3(h.w / 2 + 0.75, 3.6 + long / 2, h.d / 2 - 1.2)
 		slab(steel, at, Vector3(0.56, long, 0.14), h.t.basis)

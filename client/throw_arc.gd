@@ -5,7 +5,7 @@ extends Node3D
 var dots := MultiMeshInstance3D.new()
 var spot := Decal.new()
 var mat := StandardMaterial3D.new()
-const MANY := 60
+const MANY := 70
 const GAP := 0.55 # metres between dots
 
 func _ready() -> void:
@@ -51,25 +51,26 @@ func show_for(p: Pawn, kind: int, yaw: float, pitch: float) -> void:
 	p.yaw = yaw
 	p.pitch = pitch
 	var at := Rules.throw_from(p)
-	var vel := Rules.throw_speed(p)
+	var vel := Rules.throw_speed(p, kind)
 	var n := 0
 	var gone := 0.0
-	var left := Rules.FUSE
+	var left: float = Rules.BOMBS[kind].fuse
+	if kind == 2: left = 4.0
 	while left > 0:
-		var q := Rules.lob(p, at, vel, Rules.DT)
+		var q := Rules.lob(p, at, vel, Rules.DT, kind)
 		gone += at.distance_to(q[0])
 		at = q[0]
 		vel = q[1]
 		left -= Rules.DT
-		if gone >= GAP and n < MANY:
+		if gone >= (GAP if kind != 2 else GAP * 1.7) and n < MANY:
 			gone = 0.0
 			dots.multimesh.set_instance_transform(n, Transform3D(Basis.from_scale(Vector3.ONE * (0.7 + 0.8 * n / MANY)), at))
 			n += 1
-		if vel == Vector3.ZERO: break
+		if vel == Vector3.ZERO or q[2]: break
 	dots.multimesh.visible_instance_count = n
-	var r := Rules.BLAST if kind == 0 else Rules.SMOKE_R
-	var c := Color(1.0, 0.62, 0.20) if kind == 0 else Color(0.80, 0.90, 0.95)
-	if kind == 0 and p.position.distance_to(at) < r: c = Color(1.0, 0.14, 0.08) # too close to yourself
+	var r: float = Rules.BOMBS[kind].blast
+	var c := Color(1.0, 0.62, 0.20) if kind != 1 else Color(0.80, 0.90, 0.95)
+	if kind != 1 and p.position.distance_to(at) < r: c = Color(1.0, 0.14, 0.08) # too close to yourself
 	mat.albedo_color = Color(c, 0.85)
 	spot.modulate = c
 	spot.position = at

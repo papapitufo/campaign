@@ -9,6 +9,31 @@ static func model(type: int) -> Node3D:
 	Kit.node(n, made[type])
 	return n
 
+# A soft upright light that marks something worth walking to
+static func beam(c: Color, tall: bool) -> MeshInstance3D:
+	var k := "beam%s" % c.to_html()
+	if not made.has(k):
+		var m := StandardMaterial3D.new()
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		m.cull_mode = BaseMaterial3D.CULL_DISABLED
+		m.billboard_mode = BaseMaterial3D.BILLBOARD_FIXED_Y
+		m.albedo_color = Color(c, 0.75)
+		m.disable_receive_shadows = true
+		var img := Image.create(32, 64, false, Image.FORMAT_RGBA8)
+		for y in 64: for x in 32: img.set_pixel(x, y, Color(1, 1, 1, pow(1.0 - absf(x - 15.5) / 16.0, 2.2) * pow(y / 63.0, 1.3)))
+		m.albedo_texture = ImageTexture.create_from_image(img)
+		made[k] = m
+	var q := QuadMesh.new()
+	q.size = Vector2(0.55, 7.0 if tall else 3.6)
+	q.center_offset.y = q.size.y / 2
+	q.material = made[k]
+	var mi := MeshInstance3D.new()
+	mi.mesh = q
+	mi.visibility_range_end = 160.0 if tall else 95.0
+	return mi
+
 static func _build(type: int) -> ArrayMesh:
 	var k := Kit.new()
 	var steel := Kit.shell(Color(0.22, 0.23, 0.24), 0.4, 0.8)
@@ -39,6 +64,27 @@ static func _build(type: int) -> ArrayMesh:
 			k.add(Kit.tube(0.036, 0.036, 0.15, 16), Kit.shell(Color(0.55, 0.56, 0.55), 0.5, 0.3), Vector3.ZERO).add(Kit.tube(0.038, 0.038, 0.025, 16), Kit.shell(Color(0.75, 0.5, 0.08), 0.5, 0.0), Vector3(0, 0.03, 0))
 			for y in [-0.075, 0.075]: k.add(Kit.tube(0.038, 0.038, 0.014, 16), dark, Vector3(0, y, 0))
 			k.add(Kit.tube(0.016, 0.022, 0.04, 12), steel, Vector3(0, 0.10, 0))
+		Rules.SKIPS: # slim finned dart with a contact cap
+			var orange := Kit.shell(Color(0.62, 0.24, 0.04), 0.45, 0.2)
+			k.add(Kit.tube(0.030, 0.030, 0.13, 16), orange, Vector3.ZERO).add(Kit.tube(0.008, 0.030, 0.05, 16), steel, Vector3(0, 0.09, 0)).add(Kit.tube(0.011, 0.011, 0.02, 10), Kit.glow(Color(1.0, 0.35, 0.05), 2.0), Vector3(0, 0.12, 0))
+			for i in 4: k.add(Kit.block(Vector3(0.045, 0.05, 0.005), 0.002), dark, Vector3(cos(i * PI / 2) * 0.042, -0.065, sin(i * PI / 2) * 0.042), Vector3(0, -i * 90, 0))
+			for y in [-0.03, 0.03]: k.add(Kit.tube(0.032, 0.032, 0.01, 16), dark, Vector3(0, y, 0))
+		Rules.KETTLES: # a fat drum of trouble with a handle
+			k.add(Kit.tube(0.10, 0.11, 0.17, 24), Kit.shell(Color(0.30, 0.05, 0.035), 0.5, 0.35), Vector3(0, 0.09, 0)).add(Kit.tube(0.055, 0.10, 0.035, 24), steel, Vector3(0, 0.19, 0))
+			for y in [0.02, 0.09, 0.16]: k.add(Kit.tube(0.113, 0.113, 0.018, 24), dark, Vector3(0, y, 0))
+			k.add(Kit.hoop(0.045, 0.058), steel, Vector3(0, 0.235, 0), Vector3(90, 0, 0)).add(Kit.block(Vector3(0.07, 0.05, 0.012), 0.004), Kit.glow(Color(1.0, 0.25, 0.05), 2.4), Vector3(0, 0.125, -0.108))
+		Rules.KIT: # repair kit: a white case with a green cross
+			var white := Kit.shell(Color(0.78, 0.80, 0.78), 0.42, 0.05)
+			var cross := Kit.glow(Color(0.15, 1.0, 0.40), 1.5)
+			k.add(Kit.block(Vector3(0.46, 0.32, 0.20), 0.03), white, Vector3(0, 0.18, 0)).add(Kit.block(Vector3(0.47, 0.02, 0.21), 0.006), dark, Vector3(0, 0.24, 0))
+			for z in [-1, 1]: k.add(Kit.block(Vector3(0.17, 0.05, 0.01), 0.003), cross, Vector3(0, 0.15, z * 0.102)).add(Kit.block(Vector3(0.05, 0.17, 0.01), 0.003), cross, Vector3(0, 0.15, z * 0.102))
+			k.add(Kit.block(Vector3(0.18, 0.025, 0.035), 0.01), dark, Vector3(0, 0.385, 0))
+			for x in [-0.08, 0.08]: k.add(Kit.block(Vector3(0.02, 0.05, 0.03), 0.005), steel, Vector3(x, 0.355, 0)).add(Kit.block(Vector3(0.04, 0.05, 0.02), 0.005), steel, Vector3(x * 1.8, 0.24, -0.105))
+		Rules.CORE: # the power core of a beaten robot, still warm
+			k.add(Kit.tube(0.09, 0.09, 0.20, 6), Kit.glow(Color(1.0, 0.62, 0.12), 2.2), Vector3(0, 0.22, 0))
+			for y in [0.09, 0.35]: k.add(Kit.tube(0.14, 0.14, 0.06, 6), steel, Vector3(0, y, 0))
+			for i in 3: k.add(Kit.block(Vector3(0.035, 0.32, 0.035), 0.008), dark, Vector3(cos(i * TAU / 3) * 0.12, 0.22, sin(i * TAU / 3) * 0.12))
+			for i in 5: k.add(Kit.tube(0.008, 0.008, 0.22, 6), Kit.shell(Color(0.25, 0.03, 0.02), 0.6, 0.0), Vector3(cos(i * 1.3) * 0.2, 0.03, sin(i * 1.3) * 0.2), Vector3(88, i * 70, 0))
 		Rules.FIT: # scope
 			k.add(Kit.tube(0.017, 0.017, 0.17, 18), dark, Vector3(0, 0.035, 0), Vector3(90, 0, 0)).add(Kit.tube(0.027, 0.020, 0.05, 18), dark, Vector3(0, 0.035, -0.105), Vector3(-90, 0, 0)).add(Kit.tube(0.024, 0.019, 0.04, 18), dark, Vector3(0, 0.035, 0.095), Vector3(90, 0, 0))
 			k.add(Kit.tube(0.022, 0.022, 0.003, 18), Kit.shell(Color(0.02, 0.05, 0.09), 0.04, 0.6), Vector3(0, 0.035, -0.1305), Vector3(90, 0, 0)).add(Kit.tube(0.011, 0.011, 0.03, 12), steel, Vector3(0, 0.06, 0)).add(Kit.tube(0.011, 0.011, 0.03, 12), steel, Vector3(0.025, 0.035, 0), side)

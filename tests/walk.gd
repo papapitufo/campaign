@@ -13,6 +13,7 @@ func _initialize() -> void: _run.call_deferred()
 func _run() -> void:
 	var map := 0
 	for q in OS.get_cmdline_user_args(): if q.begins_with("map="): map = int(q.trim_prefix("map="))
+	var kinds := {}
 	var tally := {"doors": [0, 0], "flights": [0, 0], "decks": [0, 0]}
 	for sd in [5, 11, 23, 42, 101, 202, 303, 404, 505, 606, 7777, 88888, 123456, 430699, 999999, 1]:
 		var a := Arena.new(); a.map = map; root.add_child(a); a.build(sd)
@@ -25,6 +26,17 @@ func _run() -> void:
 				tally.doors[1] += 1
 				if go(d * Vector3(0, 0, -1.3), 3.0): tally.doors[0] += 1
 				else: print("DOOR blocked seed %d house at %s, stopped at %s" % [sd, t.origin, d.affine_inverse() * p.position])
+			for q in h.get("flights", []): # buildings with their own plan
+				var foot: Vector3 = q[0]
+				var head: Vector3 = q[1]
+				var way := Vector3(head.x - foot.x, 0, head.z - foot.z).normalized()
+				p.position = foot - way * 0.5 + Vector3(0, 0.15, 0); p.velocity = Vector3.ZERO
+				tally.flights[1] += 1
+				if go(head + way * 0.5, 5.0) and absf(p.position.y - head.y) < 0.3: tally.flights[0] += 1
+				else: print("STAIR failed seed %d %s at %s, ended %s of %s" % [sd, h.plan, t.origin, t.affine_inverse() * p.position, t.affine_inverse() * head])
+			if h.has("plan"):
+				kinds[h.plan] = kinds.get(h.plan, 0) + 1
+				continue
 			var x: float = -h.w / 2 + Buildings.T + Buildings.LANE / 2 - 0.05
 			for f in h.floors:
 				p.position = t * Vector3(x, f * Buildings.H + 0.15, -Buildings.RUN - 0.9); p.velocity = Vector3.ZERO
@@ -40,5 +52,5 @@ func _run() -> void:
 			else: print("DECK failed seed %d at %s, ended %s" % [sd, d.origin, p.position - d.origin])
 		a.queue_free(); p.queue_free()
 		await physics_frame
-	print("WALK ", tally)
+	print("WALK ", tally, " ", kinds)
 	quit()

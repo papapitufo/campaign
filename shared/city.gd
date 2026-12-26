@@ -80,6 +80,7 @@ static func _lots(a: Arena) -> void:
 		var ids: Array = blocks[key]
 		ids.sort_custom(func(p, q): return Midtown.LOTS[p][4] < Midtown.LOTS[q][4])
 		var open := 0
+		var extra := 0 # buildings with a plan of their own, see shared/places.gd: up to two more in every block
 		for i in ids:
 			var l: Array = Midtown.LOTS[i]
 			var w: float = l[2] - l[0]
@@ -98,6 +99,25 @@ static func _lots(a: Arena) -> void:
 				a.block(x, z, hw, hd)
 				continue
 			var old: bool = l[5] < 1950
+			if extra < 2 and w > 12.0 and d > 12.0 and (h >= 15.0 or i % 3 == 0):
+				var plans: Array = (["store", "diner"] if h < 15.0 else (["store", "office", "atrium", "diner"] if h > 24.0 else ["store", "atrium", "office"]))
+				var plan: String = plans[(i * 5 + extra * 2 + ids.size()) % plans.size()]
+				if Places.height_of(plan) < h + 4.0:
+					extra += 1
+					var hw := w - 2.6
+					var hd := d - 2.0
+					var tall := Places.height_of(plan)
+					var under: bool = h < tall + 6.0 # nothing left to build on top
+					var skin: int = [30, 32, 31, 30][(i * 3) % 4] if old or h < 19.0 else [30, 33][i % 2]
+					Places.build(a, plan, Transform3D(Basis(Vector3.UP, PI if up else 0.0), Vector3(x, Y, z + (-1.0 if up else 1.0))), hw, hd, skin, under, i)
+					a.block(x, z, hw, hd)
+					if not under:
+						var style: int = ([STONE, BRICK, BROWN][i % 3] if old else [GLASS, BRONZE, GLASS, GREEN, STEEL][i % 5])
+						var wide := Vector2(hw + 0.5, hd + 0.5) if h < 60.0 or old else Vector2(hw * 0.86, hd * 0.86)
+						var mid := z + (-1.0 if up else 1.0)
+						if wide.x < hw: tower(a, x, mid, hw + 0.4, hd + 0.4, tall, 1.2, style, false)
+						tower(a, x, mid, wide.x, wide.y, tall + (1.2 if wide.x < hw else 0.0), h - tall, style)
+					continue
 			if h < 19.0: tower(a, x, z, w - 0.1, d - 0.1, 0, h, BROWN if i % 3 else BRICK)
 			elif old:
 				var style := STONE if i % 5 < 3 else BRICK
@@ -338,13 +358,11 @@ static func _streets(a: Arena) -> void:
 		if not _clear(a, q[0], 2.0) or a.rides.size() >= 86: continue
 		var bus := r.randf() < 0.07
 		var t := Transform3D(Basis(Vector3.UP, q[1] + r.randf_range(-0.04, 0.04)), q[0])
-		a.rides.append([t, 1 if bus else 0, r.randi()])
+		var tint := r.randi()
+		a.rides.append([t, Cars.BUS if bus else [0, 0, 0, 0, 0, 0, 2, 2, 3, 4][posmod(tint, 10)], tint])
 		if bus:
-			a._solid(t, Vector3(0, 1.55, 0), Vector3(2.4, 2.8, 9.6))
 			a.block(q[0].x, q[0].z, 3.0 if absf(t.basis.x.x) > 0.7 else 9.6, 9.6 if absf(t.basis.x.x) > 0.7 else 3.0)
 		else:
-			a._solid(t, Vector3(0, 0.62, 0), Vector3(1.85, 0.72, 4.5))
-			a._solid(t, Vector3(0, 1.2, 0.25), Vector3(1.6, 0.62, 2.3))
 			a.block(q[0].x, q[0].z, 2.0 if absf(t.basis.x.x) > 0.7 else 4.5, 4.5 if absf(t.basis.x.x) > 0.7 else 2.0)
 			if r.randf() < 0.10: a.loot_spots.append(q[0] + t.basis * Vector3(1.9 * signf(r.randf() - 0.5), 0, 0))
 	# pavements: trees, stands, planters, stairs down to the trains

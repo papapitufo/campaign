@@ -23,6 +23,7 @@ var cover := Vector3.INF # where it is backing off to
 var cover_for := 0.0
 var last_seen := Vector3.INF
 var chase := 0.0
+var best_gun := 0
 var toss := 0.0 # winding up a throw
 var path: Array[Vector3] = []
 var path_for := Vector3.INF
@@ -58,6 +59,19 @@ func _wander() -> Vector3:
 	var h: Vector4 = a.hills[rng.randi() % a.hills.size()]
 	return Vector3(h.x + rng.randf_range(-25, 25), 0, h.y + rng.randf_range(-25, 25))
 
+# How well each gun suits a distance: [best from, best to]
+const SUITS := [[0.0, 12.0], [0.0, 11.0], [6.0, 45.0], [28.0, 110.0], [50.0, 200.0], [0.0, 24.0], [8.0, 60.0]]
+func _choose(d: float) -> void:
+	var top := -INF
+	for i in me.slots.size():
+		var s: Array = me.slots[i]
+		if s[0] < 0 or s[1] + s[2] == 0: continue
+		var fit: Array = SUITS[s[0]]
+		var score: float = -maxf(maxf(fit[0] - d, d - fit[1]), 0) - (18.0 if s[0] == 0 else 0.0) + (9.0 if i == me.slot else 0.0) - (12.0 if s[1] == 0 else 0.0)
+		if score > top:
+			top = score
+			best_gun = i
+
 func _think() -> void:
 	foe = null
 	var held := Rules.tuned(me.slots[me.slot][0], me.slots[me.slot][3])
@@ -74,11 +88,12 @@ func _think() -> void:
 		if me.ray(me.eye(), p.eye()).is_empty() and (sv.clouds.is_empty() or not sv.smoked(me.eye(), p.eye())):
 			best = d
 			foe = p
+	_choose(best if foe != null else 25.0)
 	if foe != null:
 		last_seen = foe.position
 		chase = 5.0
 		if cover == Vector3.INF and rng.randf() < lerpf(0.25, 0.9, skill) and (me.hp < 45 or (me.reload_left > 0.8 and best < 40)): _find_cover()
-		if toss <= 0 and me.frags > 0 and best > 9.0 and best < 18.0 and me.cool <= 0 and rng.randf() < 0.10 + 0.15 * skill: toss = 0.9
+		if toss <= 0 and (me.bombs[0] > 0 or me.bombs[2] > 0) and best > 9.0 and best < (34.0 if me.bombs[2] > 0 else 18.0) and me.cool <= 0 and rng.randf() < 0.10 + 0.15 * skill: toss = 0.9
 	elif chase > 0 and last_seen != Vector3.INF and not hurry and me.hp > 50 and rng.randf() < 0.5: goal = last_seen
 	var st: Array = sv.zone.status(sv.time)
 	var safe: Vector3 = sv.zone.next_ring(sv.time)
@@ -86,12 +101,13 @@ func _think() -> void:
 	hurry = (st[2] or st[1] < 12.0 + gap / 6.0) and gap > 0
 	if hurry:
 		if Vector2(goal.x - safe.x, goal.z - safe.y).length() > safe.z * 0.8: goal = _inside(safe)
-	elif me.slots[1][0] < 0 or rng.randf() < 0.15:
+	elif me.slots[1][0] < 0 or rng.randf() < 0.15 or (me.hp < 70 and me.balms + me.kits == 0):
 		var near := 60.0
 		for l in sv.loot.values():
-			if (l[0] >= 100 and l[0] < Rules.FRAGS) or l[0] == 0: continue
+			var cure: bool = l[0] == Rules.BALM or l[0] == Rules.KIT
+			if l[0] == 0 or (l[0] >= 100 and not (cure and me.hp < 70)): continue
 			var d: float = me.position.distance_to(l[1])
-			if d < near and absf(l[1].y - me.position.y) < 2.5 and me.slots[1][0] < 0 and sv.zone.outside(l[1], sv.time + 20.0) < 0:
+			if d < near and absf(l[1].y - me.position.y) < 2.5 and (me.slots[1][0] < 0 or cure) and sv.zone.outside(l[1], sv.time + 20.0) < 0:
 				near = d
 				goal = l[1]
 	if Vector2(goal.x - me.position.x, goal.z - me.position.z).length() < 2.5: goal = _wander()
@@ -162,11 +178,14 @@ func input(dt: float) -> PackedFloat32Array:
 				var local := Basis(Vector3.UP, -yaw) * away.normalized()
 				move = Vector2(local.x, local.z).normalized()
 				b &= ~(Rules.CROUCH | Rules.AIM)
-				if me.smokes > 0 and me.hp < 40 and me.cool <= 0 and int(sv.time * 4) % 2 == 0: b |= Rules.SMOKE
+				if me.bombs[1] > 0 and me.hp < 40 and me.cool <= 0 and int(sv.time * 4) % 2 == 0: b |= Rules.SMOKE
 		var react := lerpf(1.0, 0.3, skill) + (0.6 if far else 0.0)
 		fire_gate -= dt
 		if toss > 0:
-			want_p = 0.5 * asin(clampf(15.0 * d / 289.0, 0, 1)) - 0.22
+			var kind := 0 if me.bombs[0] > 0 and d < 18.0 else 2
+			b |= Rules.BOMB * (kind + 1)
+			var quick: float = Rules.BOMBS[kind].speed
+			want_p = 0.5 * asin(clampf(15.0 * d / (quick * quick), 0, 1)) - 0.22
 			if absf(pitch - want_p) < 0.08 and absf(angle_difference(yaw, want)) < 0.12:
 				b |= Rules.FRAG
 				toss = 0.0
@@ -178,7 +197,7 @@ func input(dt: float) -> PackedFloat32Array:
 		seen_for = maxf(0, seen_for - dt * 2)
 		move = Vector2(0, -1)
 		if not me.gliding: b |= Rules.SPRINT
-		if me.hp < 60 and me.balms > 0: b |= Rules.HEAL
+		if me.hp < 60 and me.balms + me.kits > 0: b |= Rules.HEAL
 		if me.slots[me.slot][1] < gun.mag * 0.5: b |= Rules.RELOAD
 		if sv.time > 1 and int(sv.time * 2) % 2 == 0: b |= Rules.USE
 		# walk around things that block the way
@@ -197,9 +216,9 @@ func input(dt: float) -> PackedFloat32Array:
 			path_for = Vector3.INF
 			goal = _wander()
 	last = me.position
-	if foe == null and me.hp < 60 and me.balms > 0 and me.heal_left <= 0: b |= Rules.HEAL
-	if me.slots[me.slot][1] + me.slots[me.slot][2] == 0 or (me.slot == 0 and me.slots[1][0] > 0 and me.slots[1][1] + me.slots[1][2] > 0):
-		if int(sv.time * 4) % 2 == 0: b |= Rules.SWAP
+	if foe == null and me.hp < 60 and me.balms + me.kits > 0 and me.heal_left <= 0 and int(sv.time * 4) % 2 == 0: b |= Rules.HEAL
+	b |= Rules.PICK * (best_gun + 1)
+	if me.car >= 0: b = Rules.USE if int(sv.time * 4) % 2 == 0 else 0 # took over from someone who left at the wheel
 	var turn := lerpf(4.0, 9.0, skill) * dt
 	yaw = rotate_toward(yaw, want, turn)
 	pitch = move_toward(pitch, want_p, turn)

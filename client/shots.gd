@@ -7,9 +7,10 @@ var game: Node
 var rounds: Array = [] # [position, velocity, metres flown, shooter, pellet?, already whizzed past]
 var bits := {} # batch name -> live particles [position, velocity, age, life, size, growth, colour, gravity, basis, floor]
 var pools := {} # batch name -> MultiMesh
-const CAP := {"streak": 340, "smoke": 260, "flash": 40, "brass": 60, "mark": 90}
+const CAP := {"streak": 340, "smoke": 340, "flash": 40, "brass": 60, "mark": 90}
 
 func _ready() -> void:
+	if crack.is_empty(): crack = _cracks() # now, not at the first landing
 	var streak := BoxMesh.new()
 	streak.size = Vector3.ONE
 	var hot := StandardMaterial3D.new()
@@ -88,19 +89,114 @@ func shoot(shooter: int, gun: Dictionary, g: int, from: Vector3, dirs: Array, si
 	_bit("brass", from - ahead * [0.2, 0.45, 0.5, 0.7, 0.9, 0.3, 0.6][g], side * randf_range(1.6, 2.6) + Vector3.UP * randf_range(1.2, 2.2), 1.6, [0.8, 1.7, 0.9, 1.3, 1.6, 0.7, 1.1][g], 0.0, Color.WHITE, GRAVITY, Basis.from_euler(_rand() * 3), feet)
 	for d: Vector3 in dirs: rounds.append([from, d * gun.speed, 0.0, shooter, dirs.size() > 1, false])
 
-func explode(at: Vector3) -> void:
-	for k in 5: _bit("flash", at + _rand() * 0.6 + Vector3.UP * 0.6, Vector3.ZERO, randf_range(0.08, 0.16), 1.0, 0.0, Color(randf(), 0.0, 0.0, 1.0), 0.0, Basis.from_scale(Vector3.ONE * randf_range(3.0, 5.5)))
-	for k in 26: _bit("smoke", at + _rand() * 0.8, _rand() * 5.0 + Vector3.UP * randf_range(1.0, 5.0), randf_range(1.4, 3.4), 1.3, randf_range(1.2, 2.4), Color(0.24, 0.21, 0.18, 0.85))
+func explode(at: Vector3, big := 1.0) -> void:
+	for k in 5: _bit("flash", at + _rand() * 0.6 * big + Vector3.UP * 0.6, Vector3.ZERO, randf_range(0.08, 0.16), 1.0, 0.0, Color(randf(), 0.0, 0.0, 1.0), 0.0, Basis.from_scale(Vector3.ONE * randf_range(3.0, 5.5) * big))
+	for k in int(26 * big): _bit("smoke", at + _rand() * 0.8 * big, _rand() * 5.0 + Vector3.UP * randf_range(1.0, 5.0), randf_range(1.4, 3.4), 1.3 * big, randf_range(1.2, 2.4), Color(0.24, 0.21, 0.18, 0.85))
 	for k in 60: _bit("streak", at + Vector3.UP * 0.2, (_rand() + Vector3.UP * 0.7).normalized() * randf_range(6.0, 22.0), randf_range(0.25, 0.8), 0.022, 0.0, Color(3.0, 1.5, 0.4, 1.0), GRAVITY)
 	var l := OmniLight3D.new()
 	l.light_color = Color(1.0, 0.62, 0.28)
-	l.omni_range = 22
+	l.omni_range = 22 * big
 	l.light_energy = 16
 	add_child(l)
 	l.global_position = at + Vector3.UP
 	var tw := create_tween()
 	tw.tween_property(l, "light_energy", 0.0, 0.35)
 	tw.tween_callback(l.queue_free)
+
+# Grit knocked loose by a heavy foot
+func puff(at: Vector3, hard: float) -> void:
+	for k in int(2 + 3 * hard): _bit("smoke", at + _rand() * Vector3(0.10, 0.02, 0.10) + Vector3.UP * 0.04, _rand() * Vector3(0.7, 0.2, 0.7) + Vector3.UP * 0.25, randf_range(0.35, 0.7), 0.16, randf_range(0.5, 0.9), Color(0.46, 0.43, 0.39, 0.10 + 0.13 * hard))
+
+# Where something heavy came down: broken ground, chunks thrown up round it, a ring of dust
+var holes: Array[Node3D] = []
+static var crack: Array = [] # colour and relief
+func crater(at: Vector3, hard: float) -> void:
+	for k in int(8 + 34 * hard): # dust rolls outwards
+		var a := randf() * TAU
+		_bit("smoke", at + Vector3(cos(a), 0.12, sin(a)) * 0.35, Vector3(cos(a), 0.18, sin(a)) * randf_range(2.0, 3.5 + 4.5 * hard), randf_range(0.7, 1.1 + 1.2 * hard), randf_range(0.7, 1.4), randf_range(1.2, 2.2), Color(0.46, 0.43, 0.39, 0.13 + 0.12 * hard))
+	if hard < 0.18: return
+	for k in int(26 * hard): _bit("streak", at + Vector3.UP * 0.1, (_rand() * Vector3(1, 0, 1) + Vector3.UP * randf_range(0.4, 1.2)).normalized() * randf_range(2.0, 7.0), randf_range(0.3, 0.8), 0.018, 0.0, Color(0.34, 0.32, 0.29, 1.0), GRAVITY * 1.4)
+	if crack.is_empty(): crack = _cracks()
+	var hole := Node3D.new()
+	add_child(hole)
+	hole.global_position = at
+	hole.rotation.y = randf() * TAU
+	var wide := lerpf(1.5, 3.6, hard)
+	var d := Decal.new()
+	d.texture_albedo = crack[0]
+	d.texture_normal = crack[1]
+	d.size = Vector3(wide, 0.7, wide)
+	d.upper_fade = 0.02
+	d.lower_fade = 0.02
+	d.normal_fade = 0.55
+	d.distance_fade_enabled = true
+	d.distance_fade_begin = 45
+	hole.add_child(d)
+	var stone := Kit.shell(Color(0.30, 0.29, 0.27), 0.95, 0.0)
+	for k in int(5 + 13 * hard): # slabs of the surface, tipped up round the rim
+		var a := k * TAU / int(5 + 13 * hard) + randf_range(-0.15, 0.15)
+		var out := wide * randf_range(0.21, 0.30)
+		var chunk := Kit.node(hole, Kit.block(Vector3(0.30, 0.09, 0.24), 0.012), Vector3(cos(a) * out, randf_range(0.0, 0.05), sin(a) * out))
+		chunk.material_override = stone
+		chunk.basis = Basis(Vector3.UP, -a + PI / 2) * Basis(Vector3.RIGHT, randf_range(0.25, 0.75)) * Basis.from_scale(Vector3.ONE * randf_range(0.45, 0.7 + 0.6 * hard))
+		chunk.visibility_range_end = 50
+	holes.append(hole)
+	if holes.size() > 14: holes.pop_front().queue_free()
+	var tw := create_tween()
+	tw.tween_interval(26.0)
+	tw.tween_property(d, "modulate:a", 0.0, 3.0)
+	tw.tween_callback(func():
+		if is_instance_valid(hole) and holes.has(hole):
+			holes.erase(hole)
+			hole.queue_free())
+
+static func _cracks() -> Array:
+	var n := 256
+	var r := RandomNumberGenerator.new()
+	r.seed = 11
+	var h := PackedFloat32Array() # depth
+	h.resize(n * n)
+	var noise := FastNoiseLite.new()
+	noise.frequency = 0.045
+	for y in n:
+		for x in n:
+			var d := Vector2(x - n / 2, y - n / 2).length() / (n / 2)
+			h[y * n + x] = -smoothstep(0.55, 0.0, d + noise.get_noise_2d(x, y) * 0.16) * 0.8 + smoothstep(0.35, 0.50, d) * smoothstep(0.72, 0.52, d) * 0.35
+	var lines := PackedFloat32Array()
+	lines.resize(n * n)
+	for k in 13: # cracks run outwards, wander and fork
+		var walkers := [[Vector2(n / 2, n / 2) + Vector2.from_angle(k * TAU / 13) * 14, k * TAU / 13 + r.randf_range(-0.2, 0.2), 2.6, r.randf_range(60, 118)]]
+		while not walkers.is_empty():
+			var w: Array = walkers.pop_back()
+			var gone := 0.0
+			while gone < w[3]:
+				w[1] += r.randf_range(-0.28, 0.28)
+				w[0] += Vector2.from_angle(w[1])
+				gone += 1.0
+				if r.randf() < 0.012: walkers.append([w[0], w[1] + r.randf_range(0.5, 0.9) * (1 if r.randf() < 0.5 else -1), w[2] * 0.6, (w[3] - gone) * 0.6])
+				var wide: float = w[2] * (1.0 - gone / w[3]) + 0.5
+				for y in range(-3, 4):
+					for x in range(-3, 4):
+						var p := Vector2i(w[0]) + Vector2i(x, y)
+						if p.x < 1 or p.y < 1 or p.x >= n - 1 or p.y >= n - 1: continue
+						lines[p.y * n + p.x] = maxf(lines[p.y * n + p.x], clampf(wide - Vector2(x, y).length() + 0.5, 0, 1))
+	var img := Image.create(n, n, false, Image.FORMAT_RGBA8)
+	var rel := Image.create(n, n, false, Image.FORMAT_RGBA8)
+	for y in n:
+		for x in n:
+			var i := y * n + x
+			var d := Vector2(x - n / 2, y - n / 2).length() / (n / 2)
+			var pit := smoothstep(0.52, 0.12, d + noise.get_noise_2d(x, y) * 0.2)
+			var tone := lerpf(0.24, 0.10, pit) * (0.8 + 0.5 * (noise.get_noise_2d(x * 3.0, y * 3.0) + 0.5))
+			var a := maxf(pit * 0.92, lines[i] * smoothstep(1.0, 0.75, d))
+			img.set_pixel(x, y, Color(lerpf(tone, 0.03, lines[i]), lerpf(tone * 0.95, 0.028, lines[i]), lerpf(tone * 0.88, 0.025, lines[i]), a))
+			var xx := mini(x + 1, n - 1)
+			var yy := mini(y + 1, n - 1)
+			var v := Vector3((h[i] - lines[i] * 0.4) - (h[y * n + xx] - lines[y * n + xx] * 0.4), (h[yy * n + x] - lines[yy * n + x] * 0.4) - (h[i] - lines[i] * 0.4), 0.06).normalized()
+			rel.set_pixel(x, y, Color(v.x * 0.5 + 0.5, v.y * 0.5 + 0.5, v.z * 0.5 + 0.5, a))
+	img.generate_mipmaps()
+	rel.generate_mipmaps()
+	return [ImageTexture.create_from_image(img), ImageTexture.create_from_image(rel)]
 
 # One frame of flight. Returns true when the round is finished.
 func _advance(r: Array, dt: float) -> bool:
@@ -109,7 +205,7 @@ func _advance(r: Array, dt: float) -> bool:
 	var step: Vector3 = r[1] * dt
 	var long := step.length()
 	var dir := step / long
-	var wall: Dictionary = game.pawn.ray(from, from + step)
+	var wall: Dictionary = game.pawn.ray(from, from + step, 3)
 	var reach := long if wall.is_empty() else from.distance_to(wall.position)
 	var kind := 0 if wall.is_empty() else 1
 	var normal: Vector3 = -dir if wall.is_empty() else wall.normal

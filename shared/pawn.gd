@@ -16,11 +16,14 @@ var alive := true
 # server-side only
 var hp := 100.0
 var armor := 0.0
-var balms := 1
+var balms := 1 # repair cells
+var kits := 0
 var slot := 0
-var slots := [[0, 12, 48, 0], [-1, 0, 0, 0]] # [gun, magazine, reserve, attachments]
-var frags := 0
-var smokes := 0
+var last_slot := 0
+var slots := [[0, 12, 48, 0], [-1, 0, 0, 0], [-1, 0, 0, 0], [-1, 0, 0, 0], [-1, 0, 0, 0], [-1, 0, 0, 0]] # [gun, magazine, reserve, attachments]
+var bombs := [0, 0, 0, 0] # how many of each of Rules.BOMBS
+var bomb := 0 # the one ready to throw
+var hit_by_car := 0.0 # when last run over
 var dealt := 0.0 # damage, shots, hits: for the summary
 var shots := 0
 var landed := 0
@@ -29,6 +32,7 @@ var paint := 0
 var cool := 0.0
 var reload_left := 0.0
 var heal_left := 0.0
+var mending := 0 # 0 cell, 1 kit
 var prev := 0
 var kills := 0
 var queue: Array[PackedFloat32Array] = []
@@ -42,20 +46,33 @@ var climb_time := 1.0
 var climb_from := Vector3.ZERO
 var climb_to := Vector3.ZERO
 var on_ladder := false
+var heft := 0 # which of Rules.WEIGHTS
+var land := 0.0 # still in its knees after a drop
+var land_time := 0.0
 var slide_rest := 0.0 # until the next slide gives a push
-var arena: Arena # for ladders
+var arena: Arena # for ladders and cars
+# at the wheel: position is then the middle of the car on the road
+var car := -1
+var car_yaw := 0.0
+var car_tilt := 0.0
+var bump := 0.0 # speed lost against something in the last step
+var stand := CollisionShape3D.new()
+var hull := CollisionShape3D.new()
 const REACH := 2.65 # highest ledge above the feet that can be grabbed
 static var tall: CapsuleShape3D
 static var low_: CapsuleShape3D
 
 func _init() -> void:
-	var cs := CollisionShape3D.new()
+	var cs := stand
 	var cap := CapsuleShape3D.new()
 	cap.radius = 0.34
 	cap.height = 1.75
 	cs.shape = cap
 	cs.position.y = 0.875
 	add_child(cs)
+	hull.shape = BoxShape3D.new()
+	hull.disabled = true
+	add_child(hull)
 	collision_layer = 0 # players pass through each other: keeps prediction exact
 	collision_mask = 1
 	floor_max_angle = deg_to_rad(52)
@@ -72,14 +89,22 @@ func step(i: PackedFloat32Array) -> void:
 	var b := int(i[5])
 	yaw = i[3]
 	pitch = i[4]
+	heft = mini((b / Rules.HEFT) & 3, 2)
+	var gait: Dictionary = Rules.GAIT
 	var dir := Basis(Vector3.UP, yaw) * Vector3(i[1], 0, i[2])
 	on_ladder = false
+	if car >= 0:
+		aiming = false
+		crouched = false
+		Cars.drive(self, i[1], -i[2], b & Rules.JUMP != 0)
+		return
 	slide_rest = maxf(0, slide_rest - Rules.DT)
+	land = maxf(0, land - Rules.DT)
 	if climb_left > 0:
 		_climb_on()
 		return
 	var pressed := b & Rules.JUMP and not (prev & Rules.JUMP)
-	if not gliding and b & Rules.JUMP and (pressed or not grounded):
+	if not gliding and land <= 0 and b & Rules.JUMP and (pressed or not grounded):
 		if climb(dir if dir.length() > 0.3 else Rules.forward(yaw, 0), b & Rules.SPRINT != 0): return
 		if pressed and not grounded and can_sail():
 			gliding = true
@@ -97,44 +122,81 @@ func step(i: PackedFloat32Array) -> void:
 		velocity.y = move_toward(velocity.y, -fall, 20 * Rules.DT)
 	else:
 		aiming = b & Rules.AIM != 0
-		crouched = b & Rules.CROUCH != 0 and grounded
-		var speed := 4.6
+		crouched = grounded and (b & Rules.CROUCH != 0 or land > maxf(land_time * 0.45, 0.12))
+		var speed: float = gait.walk
 		if crouched: speed = 2.5
-		elif aiming: speed = 3.1
-		elif b & Rules.SPRINT and i[2] < -0.3: speed = 7.2
+		elif aiming: speed = minf(3.1, gait.walk * 0.74)
+		elif b & Rules.SPRINT and i[2] < -0.3: speed = gait.run
 		var depth := Rules.SEA - position.y
 		speed *= lerpf(1.0, 0.5, clampf(depth / 1.3, 0, 1))
-		var acc := (48.0 if grounded else 11.0) * Rules.DT
+		if land > 0: speed *= clampf(1.0 - land / maxf(land_time, 0.01), 0, 1) ** 3 # legs first, then walking
 		var pace := Vector2(velocity.x, velocity.z).length()
-		if crouched and pace > 3.0: # crouching at a run turns into a slide
+		var going := Vector2(velocity.x, velocity.z).dot(Vector2(dir.x, dir.z)) > 0.0 and dir.length() > 0.1
+		var acc: float = ((lerpf(gait.off, gait.late, clampf(pace / gait.run, 0, 1)) if going else gait.stop) if grounded else 8.0) * Rules.DT # it has weight: quick off the mark, longer to full speed
+		if crouched and pace > 3.0 and land <= 0: # crouching at a run turns into a slide
 			acc = 7.0 * Rules.DT
-			if not (prev & Rules.CROUCH) and pace > 6.0 and slide_rest <= 0:
+			if not (prev & Rules.CROUCH) and pace > gait.run * 0.84 and slide_rest <= 0:
 				slide_rest = 1.3
-				velocity.x *= SLIDE / pace
-				velocity.z *= SLIDE / pace
+				velocity.x *= gait.slide / pace
+				velocity.z *= gait.slide / pace
 		var flat := Vector2(velocity.x, velocity.z).move_toward(Vector2(dir.x, dir.z) * speed, acc)
 		velocity.x = flat.x
 		velocity.z = flat.y
 		if depth > 1.2: # float at the surface
 			velocity.y = move_toward(velocity.y, clampf((depth - 1.2) * 3.0, -1.0, 2.5), 30 * Rules.DT)
 		else:
-			velocity.y -= 17.0 * Rules.DT
-		if pressed and (grounded or depth > 1.0):
+			velocity.y -= (17.0 if velocity.y > 0 else 24.0) * Rules.DT
+		if pressed and land <= 0 and (grounded or depth > 1.0):
 			velocity.y = 6.3
+	var falling := -velocity.y
+	var was_down := grounded
 	move_and_slide()
 	position.x = clampf(position.x, -Rules.HALF + 4, Rules.HALF - 4)
 	position.z = clampf(position.z, -Rules.HALF + 4, Rules.HALF - 4)
 	grounded = is_on_floor()
+	if grounded and not was_down and position.y > Rules.SEA - 0.6: _touch_down(falling)
 	if gliding and (grounded or position.y < Rules.SEA - 0.4): gliding = false
 
-const SLIDE := 8.8
-# Hands are full: no shooting, throwing or repairing
-func busy() -> bool: return gliding or on_ladder or climb_left > 0
+# Seconds a heavy robot needs to get out of its knees after hitting the ground at this speed
+static func recovery(speed: float) -> float: return clampf(remap(speed, 7.5, 21.0, 0.12, 1.15), 0.0, 1.15) if speed > 7.5 else 0.0
 
-# How far the head is ahead of the feet while running, so hits land where the robot is drawn
+func _touch_down(speed: float) -> void:
+	land_time = recovery(speed)
+	land = land_time
+
+# Hands are full: no shooting, throwing or repairing
+func busy() -> bool: return gliding or on_ladder or climb_left > 0 or car >= 0
+
+# Take the shape of a car, or of a robot again (-1)
+func board(n: int, yaw_: float) -> void:
+	car = n
+	car_yaw = yaw_
+	stand.disabled = n >= 0
+	hull.disabled = n < 0
+	motion_mode = CharacterBody3D.MOTION_MODE_FLOATING if n >= 0 else CharacterBody3D.MOTION_MODE_GROUNDED
+	bump = 0.0
+	if n < 0:
+		car_tilt = 0.0
+		return
+	gliding = false
+	climb_left = 0.0
+	land = 0.0
+	var k: Dictionary = Cars.KINDS[arena.cars.list[n].kind]
+	(hull.shape as BoxShape3D).size = Vector3(k.w * 2, k.waist - Cars.CLEAR + 0.25, k.l * 2)
+	hull.position = Vector3(0, (k.waist + Cars.CLEAR + 0.25) / 2, 0)
+
+# Where the robot's feet are, for hitting it: at the wheel it sits low, on the left
+func feet() -> Vector3: return position if car < 0 else position + Basis(Vector3.UP, car_yaw) * (Cars.KINDS[arena.cars.list[car].kind].seat as Vector3)
+
+# How far the head is from straight above the feet (x: ahead, y: up), so hits land where the robot is drawn
 func lean() -> Vector3:
-	var v := Vector3(velocity.x, 0, velocity.z)
-	return v.normalized() * 0.29 * smoothstep(5.2, 6.8, v.length()) if grounded and not crouched else Vector3.ZERO
+	var v := Vector2(velocity.x, velocity.z).length()
+	var g: Dictionary = Rules.GAIT
+	var o := Vector2(0.13, -0.08)
+	if crouched: o = Vector2(0.12, -0.10 if land <= 0 else -0.20)
+	elif v < g.walk: o = o.lerp(Vector2(0.28, -0.14), smoothstep(g.walk * 0.65, g.walk, v))
+	else: o = Vector2(0.28, -0.14).lerp(Vector2(0.34, -0.18), smoothstep(g.walk, g.run * 0.95, v))
+	return Vector3(-sin(yaw) * o.x, o.y, -cos(yaw) * o.x) if grounded and car < 0 else Vector3.ZERO
 
 func can_sail() -> bool: # stepped off something high: the sails open again
 	return position.y > Rules.SEA + 4.0 and ray(position + Vector3(0, 0.2, 0), position - Vector3(0, 6.5, 0)).is_empty()
@@ -239,5 +301,5 @@ func aim_origin() -> Vector3:
 	var hit := ray(e, side)
 	return e if not hit.is_empty() else side
 
-func ray(from: Vector3, to: Vector3) -> Dictionary:
-	return get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(from, to, 1))
+func ray(from: Vector3, to: Vector3, mask := 1) -> Dictionary: # 3 also meets cars being driven
+	return get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(from, to, mask))

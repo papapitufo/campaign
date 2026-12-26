@@ -41,5 +41,5 @@ func _physics_process(dt: float) -> void:
 	net.c_input.rpc_id(1, PackedFloat32Array([n + 1, NAN, INF, 0, 0, 0, 0]))
 	net.c_input.rpc_id(1, PackedFloat32Array([1, 2, 3]))
 	if t > 70:
-		print("CHEATER top ground speed %.1f m/s (legal: sprint 7.2, slide 8.8) at %s" % [top, at])
+		print("CHEATER top ground speed %.1f m/s (legal: sprint 6.9, slide 8.5) at %s" % [top, at])
 		get_tree().quit()

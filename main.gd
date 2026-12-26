@@ -32,6 +32,8 @@ func _ready() -> void:
 		var sv := Server.new()
 		sv.net = net
 		sv.solo = args.has("solo")
+		sv.handy = args.has("handy")
+		sv.test_fall = args.has("fall")
 		sv.map = clampi(int(args.get("map", "0")), 0, 2)
 		sv.level = clampi(int(args.get("bots", "0")), 0, 2)
 		net.owner_obj = sv
@@ -255,6 +257,10 @@ func _menu(message := "", keep := "") -> void:
 		c.invert = not c.invert
 		c.save()
 		_menu("", "Invert"))
+	_button("Movement: " + String(Rules.WEIGHTS[c.heft]), func():
+		c.heft = (c.heft + 1) % 3
+		c.save()
+		_menu("", "Movement"))
 	_button("Vibration: " + ["Off", "Light", "Normal", "Strong"][c.buzz], func():
 		c.buzz = (c.buzz + 1) % 4
 		c.save()
@@ -281,6 +287,8 @@ func _spawn_server(solo: bool, port: int) -> void:
 	if not OS.has_feature("template"): a.append_array(["--path", ProjectSettings.globalize_path("res://")]) # an exported game carries its own files
 	a.append_array(["--", "server", "port=%d" % port, "bots=%d" % level, "map=%d" % map])
 	if solo: a.append("solo")
+	if args.has("handy"): a.append("handy")
+	if args.has("fall"): a.append("fall")
 	server_pid = OS.create_process(OS.get_executable_path(), a)
 
 func _solo() -> void:
@@ -367,6 +375,52 @@ func _pad_button(b: JoyButton, down: bool) -> void:
 	e.pressed = down
 	Input.parse_input_event(e)
 
+# Runs in straight lines at a 75 Hz screen's pace and notes how evenly the picture moves
+var steps: Array = []
+var was_at := Vector3.INF
+func _smooth_test(dt: float, _t: float) -> void:
+	Engine.max_fps = int(args.get("smooth", "75"))
+	var p := game.pawn
+	if p == null or p.gliding or not game.own.get("alive", false): return
+	_pad_axis(JOY_AXIS_LEFT_X, 0.0)
+	_pad_axis(JOY_AXIS_LEFT_Y, -1.0)
+	var pace := Vector2(p.velocity.x, p.velocity.z).length()
+	if pace < 4.0: game.yaw += dt * 2.0 # blocked: turn until it runs again
+	var at := game.av.position
+	if was_at.is_finite() and pace > 4.0 and p.grounded and game.shown_steady: steps.append(Vector2(at.x - was_at.x, at.z - was_at.z).length() / dt / pace)
+	was_at = at
+	if steps.size() == 200:
+		var worst := steps.duplicate()
+		worst = worst.map(func(v): return absf(v - 1.0))
+		worst.sort()
+		print("SMOOTH frame-to-frame speed error: typical %.1f%%, 1 in 20 frames %.1f%%, 1 in 100 %.1f%%" % [worst[100] * 100, worst[190] * 100, worst[198] * 100])
+
+# Walks to the nearest car, gets in, drives about, gets out, looks through the weapon wheel, and so on
+func _drive_test(t: float) -> void:
+	var p := game.pawn
+	var part := fmod(t, 24.0)
+	_pad_button(JOY_BUTTON_RIGHT_SHOULDER, false)
+	_pad_axis(JOY_AXIS_RIGHT_X, 0.0)
+	if p.car >= 0:
+		_pad_button(JOY_BUTTON_Y, false)
+		_pad_axis(JOY_AXIS_TRIGGER_RIGHT, 1.0 if part < 14 else 0.0)
+		_pad_axis(JOY_AXIS_TRIGGER_LEFT, 1.0 if part > 14 and p.velocity.length() > 1.0 else 0.0)
+		_pad_axis(JOY_AXIS_LEFT_X, sin(t * 1.3) * 0.7)
+		_pad_button(JOY_BUTTON_A, false)
+		_pad_button(JOY_BUTTON_X, part > 16.5 and fmod(t, 0.6) < 0.2)
+		return
+	var best := Vector3.INF
+	for c in game.arena.cars.list: if c.hp > 0 and c.driver == 0 and c.t.origin.distance_to(p.position) < best.distance_to(p.position): best = c.t.origin
+	if part < 16 and best.is_finite():
+		game.yaw = atan2(-(best.x - p.position.x), -(best.z - p.position.z))
+		_pad_axis(JOY_AXIS_LEFT_X, 0.0)
+		_pad_axis(JOY_AXIS_LEFT_Y, -1.0)
+		_pad_axis(JOY_AXIS_TRIGGER_RIGHT, 0.0)
+		_pad_button(JOY_BUTTON_X, fmod(t, 0.4) < 0.15 and game.near_car >= 0)
+	else: _pad_button(JOY_BUTTON_X, fmod(t, 1.0) < 0.1 and game.near_gun > 0)
+	_pad_button(JOY_BUTTON_Y, part > 19 and part < 22)
+	if part > 19 and part < 22: _pad_axis(JOY_AXIS_RIGHT_X, 1.0)
+
 func _process(dt: float) -> void:
 	if menu.visible and robot and is_instance_valid(robot) and game == null:
 		robot.show_state(Vector3.ZERO, Time.get_ticks_msec() / 1000.0 * 0.5 + PI, 0, true, false, false, 2, true, 0, dt)
@@ -392,17 +446,29 @@ func _process(dt: float) -> void:
 	_pad_button(JOY_BUTTON_B, fmod(t, 7) > 6.9)
 	_pad_button(JOY_BUTTON_X, fmod(t, 1.0) < 0.1)
 	_pad_button(JOY_BUTTON_LEFT_STICK, fmod(t, 4) < 0.1)
+	if args.has("drive") and game.pawn and game.own.get("alive", false) and not game.pawn.gliding: _drive_test(t)
+	if args.has("smooth"): _smooth_test(dt, t)
+	if args.has("fall"): # keep still and watch from the side
+		_pad_axis(JOY_AXIS_LEFT_Y, 0.0)
+		_pad_axis(JOY_AXIS_LEFT_X, 0.0)
+		_pad_button(JOY_BUTTON_A, false)
+		_pad_axis(JOY_AXIS_RIGHT_X, 0.0)
+	if args.has("big") and t < 1: get_window().size = Vector2i(1600, 900)
 	if args.has("bench"): # same 3D pixel load as a 1920x1080 screen, whatever the window size
 		var vp := get_viewport()
-		if t < 3: get_window().size = Vector2i(1920, 1080)
+		if t < 3:
+			get_window().size = Vector2i(1920, 1080)
+			RenderingServer.viewport_set_measure_render_time(vp.get_viewport_rid(), true)
 		if t > 12: frames.append(dt * 1000)
+		if t > 12 and dt > 0.017: print("HITCH %.0f ms at %.1f s: folk %d, craters %d" % [dt * 1000, t, game.scenery.folk.size(), game.shots.holes.size()])
 		if t > 40 and not frames.is_empty():
 			frames.sort()
+			print("BENCH work per frame: script %.1f ms, physics %.1f ms, drawing set-up %.1f ms, graphics chip %.1f ms, %d draws" % [Performance.get_monitor(Performance.TIME_PROCESS) * 1000, Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000, RenderingServer.viewport_get_measured_render_time_cpu(vp.get_viewport_rid()), RenderingServer.viewport_get_measured_render_time_gpu(vp.get_viewport_rid()), Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)])
 			print("BENCH quality=%d size=%s scale=%.2f median=%.1fms p95=%.1fms worst=%.1fms" % [quality, vp.get_texture().get_size(), vp.scaling_3d_scale, frames[frames.size() / 2], frames[int(frames.size() * 0.95)], frames[-1]])
 			get_tree().quit()
 			frames.clear()
 			return
-	if args.has("shots") and t > 6 + shot_n * 7 and shot_n < 9:
+	if args.has("shots") and t > 6 + shot_n * float(args.get("every", "7")) and shot_n < 40:
 		shot_n += 1
 		get_viewport().get_texture().get_image().save_png("%s/play_%d.png" % [args.shots, shot_n])
 	if args.has("menu") and not menu.visible and fmod(t, 12) > 11.5: _pad_button(JOY_BUTTON_START, true)

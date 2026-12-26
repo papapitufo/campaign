@@ -1,15 +1,22 @@
 class_name Rules
 # Every number the client and server must agree on.
-const VERSION := 5
+const VERSION := 9
 const PORT := 7777
 const DT := 1.0 / 60.0
 const MAX_PLAYERS := 16
 const HALF := 240.0 # map half-size in metres
 const GRAVITY := 11.0 # on bullets
-enum { JUMP = 1, SPRINT = 2, CROUCH = 4, FIRE = 8, AIM = 16, RELOAD = 32, USE = 64, SWAP = 128, HEAL = 256, FRAG = 512, SMOKE = 1024 }
-const BUTTONS := 2047
+enum { JUMP = 1, SPRINT = 2, CROUCH = 4, FIRE = 8, AIM = 16, RELOAD = 32, USE = 64, SWAP = 128, HEAL = 256, FRAG = 512, SMOKE = 1024, DROP = 2048 }
+const PICK := 4096 # times 1 to 6: take that weapon in hand
+const BOMB := 32768 # times 1 to 4: have that canister ready to throw
+const HEFT := 262144 # times 0 to 2: how weighty this robot looks when it moves, see WEIGHTS
+const BUTTONS := 1048575
+# Moving is the same for everybody. walk and run: m/s; off: pull away from standing, late: pull near full speed, stop: braking, all m/s2; slide: m/s
+const GAIT := {"walk": 4.5, "run": 6.9, "off": 40.0, "late": 14.0, "stop": 32.0, "slide": 8.5}
+const WEIGHTS := ["Balanced", "Heavy", "Light"] # only how the body carries it, never how fast it goes
+const SLOTS := 6 # weapons a robot can carry
 # loot numbers below 100 are guns
-enum { AMMO = 100, BALM = 101, PLATE = 102, FRAGS = 103, SMOKES = 104, FIT = 110 } # FIT + n is attachment n
+enum { AMMO = 100, BALM = 101, PLATE = 102, FRAGS = 103, SMOKES = 104, SKIPS = 105, KETTLES = 106, KIT = 107, CORE = 108, FIT = 110 } # FIT + n is attachment n
 enum { SCOPE = 1, GRIP = 2, LONGMAG = 4, QUIET = 8 } # attachment bits
 const FITS := ["4x scope", "Steady grip", "Long magazine", "Silencer"]
 # dmg, rounds per minute, magazine, spare ammo, reload s, hip spread deg, aim spread deg, pellets, automatic, recoil deg, falloff start m,
@@ -23,11 +30,19 @@ const GUNS := [
 	{"name": "Magpie", "dmg": 12, "rpm": 850, "mag": 28, "res": 112, "reload": 1.6, "hip": 2.0, "aim": 1.3, "pellets": 1, "auto": true, "kick": 0.42, "far": 22.0, "speed": 300.0, "big": 0.65},
 	{"name": "Foghorn", "dmg": 19, "rpm": 480, "mag": 60, "res": 120, "reload": 4.2, "hip": 4.0, "aim": 0.8, "pellets": 1, "auto": true, "kick": 0.75, "far": 60.0, "speed": 440.0, "big": 1.05},
 ]
-const FUSE := 2.4
-const BLAST := 7.5 # metres
+# Things to throw; loot number FRAGS + n. speed m/s, blast radius m, damage at the middle, bounce, goes off on contact
+const BOMBS := [
+	{"name": "Frag", "hint": "", "speed": 17.0, "fuse": 2.4, "blast": 7.5, "harm": 115.0, "bounce": 0.42, "touch": false, "most": 4},
+	{"name": "Smoke", "hint": "hides you", "speed": 17.0, "fuse": 2.4, "blast": 5.5, "harm": 0.0, "bounce": 0.42, "touch": false, "most": 4},
+	{"name": "Skipper", "hint": "long range, bursts on contact", "speed": 31.0, "fuse": 6.0, "blast": 4.6, "harm": 88.0, "bounce": 0.4, "touch": true, "most": 4},
+	{"name": "Kettle", "hint": "short range, huge blast", "speed": 11.5, "fuse": 3.2, "blast": 12.0, "harm": 170.0, "bounce": 0.18, "touch": false, "most": 2}]
+const CELL := 45.0 # health from a repair cell; a repair kit restores everything
+const CELL_T := 2.2
+const KIT_T := 4.0
 const SMOKE_R := 5.5
 const SMOKE_T := 14.0
-const OWN := 38 # numbers in a snapshot before the list of other players
+const OWN := 63 # numbers in a snapshot before the list of other players
+const EACH := 10 # numbers for each of those
 static var _tuned := {}
 
 # A gun with its attachments taken into account.
@@ -50,20 +65,27 @@ static func tuned(g: int, fits: int) -> Dictionary:
 static func can_fit(g: int, bit: int) -> bool:
 	return not (bit == SCOPE and (GUNS[g].has("scope") or g == 1))
 
-# One step of a thrown canister: position and velocity after dt, bouncing off the world.
-static func lob(p: Pawn, at: Vector3, vel: Vector3, dt: float) -> Array:
+static func loot_name(t: int) -> String:
+	if t < 100: return GUNS[t].name + ("  (%dx scope)" % int(GUNS[t].scope[0]) if GUNS[t].has("scope") else "")
+	if t >= FIT: return FITS[t - FIT]
+	if t >= FRAGS and t < FRAGS + 4: return BOMBS[t - FRAGS].name + (": " + BOMBS[t - FRAGS].hint if BOMBS[t - FRAGS].hint != "" else "")
+	return {AMMO: "Ammunition", BALM: "Repair cell  +%d health" % int(CELL), KIT: "Repair kit  full health", PLATE: "Armour  +50", CORE: "Salvage core"}.get(t, "")
+
+# One step of a thrown canister: position and velocity after dt, bouncing off the world, and whether it went off on contact.
+static func lob(p: Pawn, at: Vector3, vel: Vector3, dt: float, kind: int) -> Array:
 	vel.y -= 15.0 * dt
 	var to := at + vel * dt
 	var hit := p.ray(at, to + vel.normalized() * 0.09)
-	if hit.is_empty(): return [to, vel]
+	if hit.is_empty(): return [to, vel, false]
+	if BOMBS[kind].touch: return [hit.position + hit.normal * 0.1, Vector3.ZERO, true]
 	var n: Vector3 = hit.normal
-	vel = vel.bounce(n) * 0.42
+	vel = vel.bounce(n) * BOMBS[kind].bounce
 	if n.y > 0.7 and vel.length() < 1.2: vel = Vector3.ZERO
-	return [hit.position + n * 0.1, vel]
+	return [hit.position + n * 0.1, vel, false]
 
 # Where a throw starts and how fast, for the server, the thrower's screen and the aiming arc alike.
 static func throw_from(p: Pawn) -> Vector3: return p.eye() + Basis(Vector3.UP, p.yaw) * Vector3(-0.25, 0.1, -0.2)
-static func throw_speed(p: Pawn) -> Vector3: return forward(p.yaw, clampf(p.pitch + 0.22, -1.2, 1.3)) * 17.0 + p.velocity * 0.5
+static func throw_speed(p: Pawn, kind: int) -> Vector3: return forward(p.yaw, clampf(p.pitch + 0.22, -1.2, 1.3)) * BOMBS[kind].speed + p.velocity * 0.5
 
 const SEA := 0.0 # still water around the island
 

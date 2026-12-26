@@ -49,6 +49,23 @@ static func load_all() -> void:
 	bank["pick"] = make(0.12, func(t): return sin(TAU * (500 + t * 3000) * t) * exp(-t * 25) * 0.35)
 	bank["reload"] = make(0.5, func(t): return randf_range(-1, 1) * (exp(-t * 70) + (exp(-(t - 0.33) * 80) if t > 0.33 else 0.0)) * 0.4)
 	bank["empty"] = make(0.05, func(t): return randf_range(-1, 1) * exp(-t * 130) * 0.4)
+	bank["door"] = make(0.35, func(t): return (randf_range(-1, 1) * 0.6 + sin(TAU * 120 * t)) * (exp(-t * 60) * 0.5 + (exp(-(t - 0.12) * 40) * 0.7 if t > 0.12 else 0.0)))
+	var sp := [0.0, 0.0]
+	bank["stomp"] = make(1.1, func(t): # tonnes of metal meeting concrete, then grit falling
+		sp[0] = lerpf(sp[0], randf_range(-1, 1), 0.06 + 0.5 * exp(-t * 40.0))
+		return tanh((sin(TAU * (46.0 * t + 1.6 * (1.0 - exp(-t * 22.0)))) * exp(-t * 7.0) * 1.5 + sp[0] * exp(-t * 9.0) * 2.6 + (sin(TAU * 410 * t) + sin(TAU * 655 * t)) * exp(-t * 24.0) * 0.18 + (randf_range(-1, 1) * exp(-(t - 0.12) * 6.0) * 0.12 * float(randf() < 0.35) if t > 0.12 else 0.0)) * 1.3) * 0.9)
+	var td := [0.0]
+	bank["tread"] = make(0.34, func(t): # a dull thump with a rattle of loose plates
+		td[0] = lerpf(td[0], randf_range(-1, 1), 0.05 + 0.4 * exp(-t * 60.0))
+		return tanh((sin(TAU * (52.0 * t + 0.9 * (1.0 - exp(-t * 45.0)))) * exp(-t * 17.0) * 1.3 + td[0] * exp(-t * 22.0) * 1.8 + (sin(TAU * 730 * t) + sin(TAU * 1130 * t)) * exp(-absf(t - 0.035) * 75.0) * 0.07) * 1.2) * 0.85)
+	var cr := [0.0]
+	bank["crash"] = make(0.9, func(t):
+		cr[0] = lerpf(cr[0], randf_range(-1, 1), 0.35)
+		return tanh((cr[0] * exp(-t * 9.0) * 2.0 + sin(TAU * 62 * t) * exp(-t * 16.0) + (sin(TAU * 1370 * t) + sin(TAU * 2210 * t)) * exp(-t * 11.0) * 0.18 + (randf_range(-1, 1) * exp(-(t - 0.1) * 12.0) * 0.35 if t > 0.1 else 0.0)) * 1.4) * 0.8)
+	var mt := [0.0]
+	bank["motor"] = make(1.0, func(t): # electric whine over a low hum; every tone fits the loop a whole number of times
+		mt[0] = lerpf(mt[0], randf_range(-1, 1), 0.12)
+		return (sin(TAU * 58 * t) * 0.5 + sin(TAU * 116 * t + sin(TAU * 29 * t)) * 0.3 + sin(TAU * 348 * t) * 0.10 + sin(TAU * 522 * t) * 0.05 + mt[0] * 0.35) * 0.5, true)
 	bank["horn"] = make(2.4, func(t): return (sin(TAU * 98 * t) + 0.5 * sin(TAU * 147 * t) + 0.3 * sin(TAU * 196.5 * t)) * minf(t * 4, 1) * clampf((2.4 - t) * 1.5, 0, 1) * 0.3)
 	var f := [0.0, 0.0]
 	bank["front"] = make(4.0, func(t): # static and a low electrical hum

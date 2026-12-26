@@ -17,6 +17,7 @@ var others := {} # id -> {av, buf, name, dead, pos, vel, low}
 var names := {}
 var loot := {} # id -> {type, node}
 var own := {}
+var was_slot := 0
 var alive_count := 0
 var now := -9.0 # estimated server match time
 var offset := 0.0
@@ -35,6 +36,11 @@ var bloom := 0.0
 var kick := 0.0
 var on_target := false
 var near_gun := 0
+var near_car := -1
+var cure := {} # nearest thing that heals: {at, far}
+var still_for := 0.0 # since the camera was last turned by hand
+var drivers := {} # car -> [position, yaw, speed] as shown this frame
+var motors := {} # car -> its engine sound
 var watch := 0
 var paused := false
 var av: Avatar
@@ -48,6 +54,12 @@ var power := 0.0 # scope magnification
 var zoom_step := 0
 var reach := 0.0 # range finder, metres
 var bank := 0.0
+var dip := 0.0 # the view sinks with the knees
+var eye_h := 1.6
+var tread := 0.0
+var shown_steady := false # for the smoothness test: same speed as a moment ago
+var shown_steady_was := false
+var over := 0.0 # how much higher the driving camera has to sit
 var shake := 0.0
 var arc := ThrowArc.new()
 var can_climb := "" # what the jump button would do here
@@ -92,7 +104,10 @@ func on_event(kind: String, d: Array) -> void:
 			if loot.has(d[0]):
 				loot[d[0]].node.queue_free()
 				loot.erase(d[0])
-		"got": play("pick")
+		"got":
+			play("pick")
+			hud.got(d[0])
+		"car": _car(d)
 		"hit":
 			hud.marker = 1.0
 			hud.marker_head = d[1]
@@ -104,7 +119,7 @@ func on_event(kind: String, d: Array) -> void:
 			play("hurt")
 			controls.rumble(0.5, 0.7, 0.18)
 		"kill":
-			var gun: String = "Frag" if d[2] == 100 else (Rules.GUNS[d[2]].name if d[2] >= 0 else "")
+			var gun: String = (Rules.BOMBS[d[2] - 100].name if d[2] < 104 else {110: "Run over", 111: "Burning car"}.get(d[2], "")) if d[2] >= 100 else (Rules.GUNS[d[2]].name if d[2] >= 0 else "")
 			hud.feed.append(["%s  >  %s   (%s)" % [names.get(d[0], "?"), names.get(d[1], "?"), gun] if d[0] != 0 else "The Front took %s" % names.get(d[1], "?"), 6.0])
 			if d[1] == mine:
 				hud.say("You placed #%d" % d[4], 5)
@@ -122,10 +137,12 @@ func on_event(kind: String, d: Array) -> void:
 					c[0].queue_free()
 					cans.erase(c)
 					break
-			if d[0] == 0:
-				shots.explode(d[1])
-				sound_at("boom", d[1], 30, 320)
-				var near := clampf(1.0 - cam.global_position.distance_to(d[1]) / 25.0, 0, 1)
+			if d[0] != 1:
+				var big: float = {2: 0.65, 3: 1.6, 9: 1.35}.get(d[0], 1.0)
+				shots.explode(d[1], big)
+				scenery.noise_at(d[1], 34.0)
+				sound_at("boom", d[1], 30 * big, 320)
+				var near := clampf(1.0 - cam.global_position.distance_to(d[1]) / (25.0 * big), 0, 1)
 				shake = maxf(shake, near)
 				if near > 0.1: controls.rumble(near, near, 0.35)
 			else:
@@ -162,6 +179,11 @@ func _begin(d: Array) -> void:
 	arena.map = d[6] if d.size() > 6 else 0
 	add_child(arena)
 	arena.build(d[0])
+	if d.size() > 7:
+		for c in d[7]: _car_fact(c)
+	for m in motors.values(): m.queue_free()
+	motors.clear()
+	drivers.clear()
 	zone = Zone.new(d[0], arena)
 	scenery = Scenery.new()
 	add_child(scenery)
@@ -180,6 +202,7 @@ func _begin(d: Array) -> void:
 		a.setup(w[2], w[0], w[3])
 		a.visible = false
 		a.stepped.connect(_step.bind(a, w[0] == mine))
+		a.landed.connect(_landed.bind(a, w[0] == mine))
 		if w[0] == mine: av = a
 		else: others[w[0]] = {"av": a, "buf": [], "dead": false, "pos": Vector3.ZERO, "vel": Vector3.ZERO, "low": false, "gone": 0.0}
 	if mine == 0: av = null
@@ -200,7 +223,7 @@ func _add_loot(k: int, type: int, at: Vector3) -> void:
 		m.position.y = 0.45
 		n.add_child(m)
 	else:
-		glow = {Rules.AMMO: Color(0.9, 0.35, 0.15), Rules.BALM: Color(0.3, 0.9, 0.4), Rules.PLATE: Color(0.3, 0.75, 1.0), Rules.FRAGS: Color(1.0, 0.2, 0.1), Rules.SMOKES: Color(0.8, 0.8, 0.85)}.get(type, Color(0.85, 0.5, 1.0))
+		glow = {Rules.AMMO: Color(0.9, 0.35, 0.15), Rules.BALM: Color(0.3, 0.9, 0.4), Rules.PLATE: Color(0.3, 0.75, 1.0), Rules.KIT: Color(0.3, 1.0, 0.45), Rules.CORE: Color(1.0, 0.75, 0.2), Rules.FRAGS: Color(1.0, 0.2, 0.1), Rules.SMOKES: Color(0.8, 0.8, 0.85), Rules.SKIPS: Color(1.0, 0.45, 0.1), Rules.KETTLES: Color(1.0, 0.12, 0.05)}.get(type, Color(0.85, 0.5, 1.0))
 		n.add_child(Loot.model(type))
 	var disc := MeshInstance3D.new()
 	var t := TorusMesh.new()
@@ -213,8 +236,9 @@ func _add_loot(k: int, type: int, at: Vector3) -> void:
 	disc.material_override = gm
 	disc.position.y = 0.05
 	n.add_child(disc)
+	if type in [Rules.BALM, Rules.KIT, Rules.CORE]: n.add_child(Loot.beam(glow, type == Rules.CORE)) # seen from across the street
 	for mi: GeometryInstance3D in n.find_children("*", "GeometryInstance3D", true, false):
-		mi.visibility_range_end = 70
+		if mi.visibility_range_end == 0: mi.visibility_range_end = 70
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(n)
 	n.position = at
@@ -235,17 +259,24 @@ func _take_snap(d: PackedFloat32Array) -> void:
 	synced = true
 	alive_count = int(d[2]) % 100
 	snap = d
-	var g := 16 if d[15] == 0 else 19
-	own = {"alive": d[3] > 0, "hp": d[12], "armor": d[13], "balms": int(d[14]), "gun": maxi(0, int(d[g])), "mag": int(d[g + 1]), "res": int(d[g + 2]), "reload_left": d[22], "heal_left": d[23], "kills": int(d[24]), "fits": int(d[25 if d[15] == 0 else 26]), "frags": int(d[27]), "smokes": int(d[28])}
+	var g := 37 + int(d[16]) * 4
+	own = {"alive": d[3] > 0, "hp": d[12], "armor": d[13], "balms": int(d[14]), "kits": int(d[15]), "slot": int(d[16]), "gun": maxi(0, int(d[g])), "mag": int(d[g + 1]), "res": int(d[g + 2]), "fits": int(d[g + 3]), "reload_left": d[17], "heal_left": d[18], "kills": int(d[19]),
+		"bombs": [int(d[20]), int(d[21]), int(d[22]), int(d[23])], "bomb": int(d[24]), "car_hp": d[36], "guns": [], "slots": []}
+	for k in Rules.SLOTS:
+		own.guns.append(int(d[37 + k * 4]))
+		own.slots.append([int(d[37 + k * 4]), int(d[38 + k * 4]), int(d[39 + k * 4]), int(d[40 + k * 4])])
+	if own.slot != was_slot: # another weapon in hand: shots still on their way were the other one's
+		was_slot = own.slot
+		fired.clear()
 	own.stat = Rules.tuned(own.gun, own.fits)
 	if is_inf(yaw):
 		pawn.position = Vector3(d[4], d[5], d[6])
 		prev_pos = pawn.position
 		yaw = atan2(d[4], d[6]) # face the middle of the map
-	for k in range(Rules.OWN, d.size(), 8):
+	for k in range(Rules.OWN, d.size(), Rules.EACH):
 		var o = others.get(int(d[k]))
 		if o == null: continue
-		o.buf.append([d[0], Vector3(d[k + 1], d[k + 2], d[k + 3]), d[k + 4], d[k + 5], int(d[k + 6]), int(d[k + 7])])
+		o.buf.append([d[0], Vector3(d[k + 1], d[k + 2], d[k + 3]), d[k + 4], d[k + 5], int(d[k + 6]), int(d[k + 7]), int(d[k + 8]), d[k + 9]])
 		if o.buf.size() > 24: o.buf.pop_front()
 
 func _reconcile() -> void:
@@ -260,7 +291,7 @@ func _reconcile() -> void:
 	var guess = trace.get(ack)
 	for s in trace.keys():
 		if s < ack: trace.erase(s)
-	if guess != null and guess.distance_to(at) < 0.03: return
+	if guess != null and guess.distance_to(at) < 0.03 and pawn.car == int(d[34]): return
 	if ack == 0 and pending.size() < 60: return
 	var acked := 0
 	if not pending.is_empty() and int(pending[0][0]) == ack: acked = int(pending.pop_front()[5])
@@ -270,16 +301,34 @@ func _reconcile() -> void:
 	pawn.grounded = d[10] > 0
 	pawn.gliding = d[11] > 0
 	pawn.prev = acked
-	pawn.climb_left = d[29]
-	pawn.climb_time = maxf(d[30], 0.1)
-	pawn.climb_from = Vector3(d[31], d[32], d[33])
-	pawn.climb_to = Vector3(d[34], d[35], d[36])
-	pawn.slide_rest = d[37]
+	pawn.climb_left = d[25]
+	pawn.climb_time = maxf(d[26], 0.1)
+	pawn.climb_from = Vector3(d[27], d[28], d[29])
+	pawn.climb_to = Vector3(d[30], d[31], d[32])
+	pawn.slide_rest = d[33]
+	pawn.land = d[61]
+	pawn.land_time = d[62]
+	var swapped := pawn.car != int(d[34])
+	if swapped:
+		if pawn.car >= 0:
+			var c: Dictionary = arena.cars.list[pawn.car]
+			if c.driver == mine: arena.cars.seat(c, 0) # word that it is parked has not come yet: it will
+			elif c.has("left_at"): arena.cars.place(c, c.left_at)
+		pawn.board(int(d[34]), d[35])
+		if pawn.car >= 0:
+			arena.cars.seat(arena.cars.list[pawn.car], mine)
+			still_for = 9.0
+			play("door")
+	else: pawn.car_yaw = d[35]
 	for i in pending:
 		pawn.step(i)
 		pawn.prev = int(i[5])
 		trace[int(i[0])] = pawn.position
 	var jump := before - pawn.position
+	if swapped: # getting in or out is not a correction
+		smooth = Vector3.ZERO
+		prev_pos = pawn.position
+		return
 	stats.fixes += 1
 	if auto: print("FIX t=%.2f ack=%d seq=%d pending=%d jump=%.2f guess=%s glide=%s" % [now, ack, seq, pending.size(), jump.length(), guess != null, pawn.gliding])
 	if stats.snaps > 30: stats.worst = maxf(stats.worst, jump.length())
@@ -294,7 +343,7 @@ func _physics_process(dt: float) -> void:
 	bloom = move_toward(bloom, 0, dt * 3)
 	if now < 0 or not own.get("alive", false): return
 	for c in cans.duplicate():
-		var n := Rules.lob(pawn, c[0].position, c[1], dt)
+		var n := Rules.lob(pawn, c[0].position, c[1], dt, c[3])
 		c[0].position = n[0]
 		c[1] = n[1]
 		c[0].rotate_x(n[1].length() * dt)
@@ -309,14 +358,26 @@ func _physics_process(dt: float) -> void:
 		if loot[k].type < 100 and far < near:
 			near = far
 			near_gun = k
-	var c := [Vector2.ZERO, 0] if paused else controls.sample(near_gun > 0, 0 if pawn.busy() else own.frags, 0 if pawn.busy() else own.smokes)
+	near_car = arena.cars.near(pawn.position) if near_gun == 0 and pawn.grounded and pawn.car < 0 else -1
+	var c := [Vector2.ZERO, 0]
+	if not paused: c = controls.drive() if pawn.car >= 0 else controls.sample(near_gun > 0 or near_car >= 0, [0, 0, 0, 0] if pawn.busy() else own.bombs, own.bomb, own.guns, own.slot)
+	c[1] = int(c[1]) | Rules.HEFT * controls.heft
 	if pawn.gliding: c[0].x = 0.0 # sideways turns the sail instead, see _aim
 	seq += 1
 	var i := PackedFloat32Array([seq, c[0].x, c[0].y, yaw, pitch, c[1], now - DELAY])
 	prev_pos = pawn.position
+	var was_vel := pawn.velocity
 	var was_gliding := pawn.gliding
 	pawn.step(i)
+	shown_steady = shown_steady_was and was_vel.distance_to(pawn.velocity) < 0.02
+	shown_steady_was = was_vel.distance_to(pawn.velocity) < 0.02
 	if was_gliding and not pawn.gliding: controls.rumble(0.3, 0.5, 0.15)
+	if pawn.bump > 2.5:
+		play("crash", clampf(pawn.bump * 1.2 - 16.0, -14, 2))
+		controls.rumble(0.6, clampf(pawn.bump / 14.0, 0.2, 1.0), 0.2)
+		shake = maxf(shake, clampf(pawn.bump / 22.0, 0, 0.8))
+		pawn.bump = 0.0
+	if seq % 20 == 0: _find_cure()
 	arc.show_for(pawn, -1 if paused or pawn.busy() else controls.winding, yaw, pitch)
 	if seq % 8 == 0: can_climb = _climb_hint()
 	_fire(int(c[1]), int(c[1]) & ~pawn.prev)
@@ -344,11 +405,11 @@ func _climb_hint() -> String:
 func _fire(b: int, pressed: int) -> void:
 	if pawn.busy(): return
 	var gun: Dictionary = own.stat
-	if pressed & (Rules.FRAG if own.frags > 0 else 0) or pressed & (Rules.SMOKE if own.smokes > 0 else 0):
-		var kind := 0 if pressed & Rules.FRAG and own.frags > 0 else 1
-		_can(kind, Rules.throw_from(pawn), Rules.throw_speed(pawn))
+	if pressed & (Rules.FRAG if own.bombs[own.bomb] > 0 else 0) or pressed & (Rules.SMOKE if own.bombs[1] > 0 else 0):
+		var kind: int = own.bomb if pressed & Rules.FRAG and own.bombs[own.bomb] > 0 else 1
+		_can(kind, Rules.throw_from(pawn), Rules.throw_speed(pawn, kind))
 		cool = maxf(cool, 0.6)
-	if pressed & Rules.SWAP: cool = 0.35
+	if pressed & Rules.SWAP or (b / Rules.PICK) & 7: cool = 0.35
 	if pressed & Rules.RELOAD and own.mag < gun.mag and own.res > 0: play("reload")
 	if not ((b if gun.auto else pressed) & Rules.FIRE) or cool > 0 or own.reload_left > 0: return
 	if shown_mag() <= 0:
@@ -376,6 +437,7 @@ func on_fx(pid: int, gun: int, dir: Vector3) -> void:
 # Draws one shot from the muzzle, steered onto the line the server uses.
 func _show_shot(pid: int, a: Avatar, g: int, dir: Vector3) -> void:
 	a.fired()
+	if randf() < 0.3: scenery.noise_at(a.global_position, 20.0)
 	var gun := Rules.tuned(g % 16, g / 16)
 	var eye: Vector3 = pawn.aim_origin() if pid == mine else (others[pid].pos as Vector3) + Vector3(0, 1.15 if others[pid].low else 1.6, 0)
 	var wall := pawn.ray(eye, eye + dir * 60.0)
@@ -390,13 +452,30 @@ func _can(kind: int, from: Vector3, vel: Vector3) -> void:
 	var m := Loot.model(Rules.FRAGS + kind)
 	add_child(m)
 	m.position = from
-	cans.append([m, vel, Rules.FUSE, kind])
+	cans.append([m, vel, Rules.BOMBS[kind].fuse, kind])
+
+func _landed(force: float, a: Avatar, own_feet: bool) -> void:
+	var far := cam.global_position.distance_to(a.global_position)
+	if not a.visible or far > 90.0: return
+	var hard := clampf(remap(force, 8.0, 21.0, 0.0, 1.0), 0, 1)
+	if force > 8.0:
+		sound_at("stomp", a.global_position, 4 + 22 * hard, 50 + 130 * hard)
+		shots.crater(a.global_position, hard)
+	if own_feet:
+		dip = maxf(dip, clampf(force * 0.018, 0.05, 0.42))
+		if hard > 0:
+			shake = maxf(shake, 0.25 + 0.75 * hard)
+			controls.rumble(0.4 + 0.6 * hard, 0.3 + 0.7 * hard, 0.10 + 0.25 * hard)
+	elif hard > 0.4: shake = maxf(shake, hard * clampf(1.0 - far / 14.0, 0, 1) * 0.6)
 
 func _step(pace: float, low: bool, a: Avatar, own_feet: bool) -> void:
-	if not a.visible or cam.global_position.distance_to(a.global_position) > 38.0: return
+	var far := cam.global_position.distance_to(a.global_position)
+	if not a.visible or far > 46.0: return
+	var bulk: float = [0.32, 0.75, 0.0][a.heft] * (0.35 if low else 1.0)
+	var hard := smoothstep(1.5, 6.0, pace)
 	var s := AudioStreamPlayer3D.new()
 	s.stream = Sounds.bank["step"]
-	s.pitch_scale = [0.92, 1.18, 0.70][a.kind]
+	s.pitch_scale = [0.92, 1.18, 0.70][a.kind] * lerpf(1.0, 0.80, bulk)
 	s.volume_db = -26.0 + minf(pace, 7.2) * 1.7 - (14.0 if low else 0.0) - (7.0 if own_feet else 0.0) + [0, -2, 3][a.kind]
 	s.unit_size = 7
 	s.max_distance = 38
@@ -404,6 +483,20 @@ func _step(pace: float, low: bool, a: Avatar, own_feet: bool) -> void:
 	s.global_position = a.global_position
 	s.finished.connect(s.queue_free)
 	s.play()
+	if bulk > 0.2 and pace > 2.0: # the ground answers
+		var t := AudioStreamPlayer3D.new()
+		t.stream = Sounds.bank["tread"]
+		t.pitch_scale = [1.0, 1.15, 0.85][a.kind] * randf_range(0.93, 1.07)
+		t.volume_db = lerpf(-21.0, -9.0, hard) + 5.0 * (bulk - 0.55) - (5.0 if own_feet else 0.0)
+		t.unit_size = 8
+		t.max_distance = 46
+		add_child(t)
+		t.global_position = a.global_position
+		t.finished.connect(t.queue_free)
+		t.play()
+		var foot := 0 if a.gait.up[0] < 0.0 and a.gait.fell > 0.0 and fposmod(a.gait.u, 1.0) < 0.25 else 1
+		if far < 26.0 and hard > 0.25: shots.puff(a.to_global(a.gait.ankle[foot] * Avatar.SCALE), hard * bulk)
+	if own_feet and bulk > 0.2 and pace > 4.6: controls.rumble(0.0, 0.16 + 0.22 * bulk * hard, 0.045)
 
 func tick_sound(at: Vector3, metal: bool) -> void:
 	if cam.global_position.distance_to(at) > 45: return
@@ -434,7 +527,69 @@ func focus_pos() -> Vector3:
 
 func watch_name() -> String: return names.get(watch, "the field")
 
+# ---- cars ----
+func _car_fact(d: Array) -> void: # [id, driver, where, health]
+	var c: Dictionary = arena.cars.list[d[0]]
+	c.hp = d[3]
+	c.left_at = d[2]
+	if d[1] == mine and mine != 0: return # the snapshot puts me in, together with everything else that changes
+	arena.cars.place(c, d[2])
+	if c.driver != d[1]: arena.cars.seat(c, d[1])
+
+func _car(d: Array) -> void:
+	if arena == null: return
+	var c: Dictionary = arena.cars.list[d[0]]
+	var was: int = c.driver
+	_car_fact(d)
+	if was != c.driver and d[1] != mine and was != mine: sound_at("door", c.t.origin, 6, 40)
+
+func _find_cure() -> void:
+	cure = {}
+	var near := 140.0
+	for k in loot:
+		if loot[k].type != Rules.BALM and loot[k].type != Rules.KIT: continue
+		var d: float = pawn.position.distance_to(loot[k].node.position)
+		if d < near and zone.outside(loot[k].node.position, now) < 0:
+			near = d
+			cure = {"at": loot[k].node.position, "far": d}
+
+func _cars(dt: float, at: Vector3) -> void:
+	drivers.clear()
+	if pawn.car >= 0 and own.get("alive", false): drivers[pawn.car] = [at, pawn.car_yaw, Vector2(pawn.velocity.x, pawn.velocity.z).dot(Vector2(-sin(pawn.car_yaw), -cos(pawn.car_yaw))), pawn.car_tilt]
+	for o in others.values():
+		if o.get("car", -1) >= 0 and not o.dead and o.av.visible: drivers[o.car] = [o.pos, o.car_yaw, Vector2(o.vel.x, o.vel.z).dot(Vector2(-sin(o.car_yaw), -cos(o.car_yaw))), INF]
+	for id in drivers:
+		var q: Array = drivers[id]
+		var c: Dictionary = arena.cars.list[id]
+		if is_inf(q[3]): # someone else's: read the slope off the road
+			var f: Vector3 = Cars.way(q[1]) * 1.4
+			var a := pawn.ray(q[0] + f + Vector3(0, 1.2, 0), q[0] + f - Vector3(0, 2, 0))
+			var b := pawn.ray(q[0] - f + Vector3(0, 1.2, 0), q[0] - f - Vector3(0, 2, 0))
+			q[3] = lerpf(c.get("tilt", 0.0), clampf(atan2(a.position.y - b.position.y, 2.8), -0.5, 0.5) if not a.is_empty() and not b.is_empty() else 0.0, minf(1, dt * 12))
+			c.tilt = q[3]
+		if c.driver != 0: arena.cars.place(c, Transform3D(Basis(Vector3.UP, q[1]) * Basis(Vector3.RIGHT, q[3]), q[0]))
+		c.speed = q[2]
+		if not motors.has(id):
+			var s := AudioStreamPlayer3D.new()
+			s.stream = Sounds.bank["motor"]
+			s.unit_size = 9
+			s.max_distance = 130
+			add_child(s)
+			s.play()
+			motors[id] = s
+		motors[id].position = q[0] + Vector3.UP
+		motors[id].pitch_scale = lerpf(motors[id].pitch_scale, 0.65 + absf(q[2]) * 0.055, minf(1, dt * 8))
+		motors[id].volume_db = -9.0 + minf(absf(q[2]), 12.0) * 0.4
+	for id in motors.keys():
+		if drivers.has(id): continue
+		arena.cars.list[id].speed = 0.0
+		motors[id].queue_free()
+		motors.erase(id)
+	scenery.show_cars(dt)
+	scenery.show_folk(dt, cam.global_position)
+
 func _unhandled_input(e: InputEvent) -> void:
+	if e is InputEventMouseButton and e.pressed and e.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]: controls.rolled = 1 if e.button_index == MOUSE_BUTTON_WHEEL_DOWN else -1
 	if e is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		controls.mouse += e.relative
 		if e.relative.length() > 2: controls.using_pad = false
@@ -458,13 +613,24 @@ func _process(dt: float) -> void:
 	_aim(dt, aiming)
 	smooth = smooth.lerp(Vector3.ZERO, 1 - exp(-dt * 14))
 	var at := prev_pos.lerp(pawn.position, Engine.get_physics_interpolation_fraction()) + smooth
+	_cars(dt, at)
 	if av:
 		av.visible = now > -4.5 and not scoped
 		av.position = at
+		_seat(av, pawn.car, pawn.car_yaw)
 		av.rotation.z = -bank * 0.45 if pawn.gliding else 0.0
-		av.doing = 1 if pawn.climb_left > 0 else (2 if pawn.on_ladder else 0)
-		av.show_state(pawn.velocity, yaw, pitch, pawn.grounded, pawn.gliding, pawn.crouched, own.get("gun", 0) + own.get("fits", 0) * 16, alive, Rules.SEA - at.y, dt)
+		av.aiming = pawn.aiming
+		av.heft = pawn.heft
+		av.doing = 3 if pawn.car >= 0 else (1 if pawn.climb_left > 0 else (2 if pawn.on_ladder else 0))
+		av.show_state(pawn.velocity if pawn.car < 0 else Vector3.ZERO, yaw if pawn.car < 0 else pawn.car_yaw, pitch, pawn.grounded, pawn.gliding, pawn.crouched, own.get("gun", 0) + own.get("fits", 0) * 16, alive, Rules.SEA - at.y, dt)
 	_camera(dt, at, alive, aiming)
+
+func _seat(a: Avatar, id: int, turn: float) -> void: # behind the wheel, tilted with the car
+	a.rotation.x = 0.0
+	if id < 0: return
+	var c: Dictionary = arena.cars.list[id]
+	a.position = c.t * (Cars.KINDS[c.kind].seat as Vector3)
+	a.rotation.x = c.t.basis.get_euler().x
 
 func _others(dt: float) -> void:
 	var t := now - DELAY
@@ -489,8 +655,13 @@ func _others(dt: float) -> void:
 		o.low = q[4] & 4 != 0
 		a.visible = true
 		a.position = o.pos
-		a.doing = 1 if q[4] & 32 else (2 if q[4] & 64 else 0)
-		a.show_state(o.vel, lerp_angle(p[2], q[2], f), lerpf(p[3], q[3], f), q[4] & 1 != 0, q[4] & 2 != 0, o.low, q[5], true, Rules.SEA - o.pos.y, dt)
+		o.car = q[6] if q[6] == p[6] else -1
+		o.car_yaw = lerp_angle(p[7], q[7], f)
+		if o.car >= 0: _seat(a, o.car, o.car_yaw)
+		a.aiming = q[4] & 8 != 0
+		a.heft = (q[4] >> 7) & 3
+		a.doing = 3 if o.car >= 0 else (1 if q[4] & 32 else (2 if q[4] & 64 else 0))
+		a.show_state(o.vel if o.car < 0 else Vector3.ZERO, o.car_yaw if o.car >= 0 else lerp_angle(p[2], q[2], f), lerpf(p[3], q[3], f), q[4] & 1 != 0, q[4] & 2 != 0, o.low, q[5], true, Rules.SEA - o.pos.y, dt)
 
 func _aim(dt: float, aiming: bool) -> void:
 	var from := pawn.eye()
@@ -523,6 +694,13 @@ func _aim(dt: float, aiming: bool) -> void:
 	var tilt := controls.steer(dt) if pawn.gliding and own.get("alive", false) else 0.0
 	bank = lerpf(bank, tilt, 1 - exp(-dt * 6))
 	turn.x -= bank * 1.5 * dt
+	still_for = 0.0 if turn.length() > 0.0006 else still_for + dt
+	if pawn.car >= 0 and still_for > 0.9: # the view falls in behind the car again
+		var pace := Vector2(pawn.velocity.x, pawn.velocity.z)
+		var back: bool = pace.dot(Vector2(-sin(pawn.car_yaw), -cos(pawn.car_yaw))) < -2.0
+		if pace.length() > 1.5 or still_for > 8.0:
+			yaw = lerp_angle(yaw, pawn.car_yaw + (PI if back else 0.0), 1 - exp(-dt * 3.2))
+			pitch = lerpf(pitch, -0.16, 1 - exp(-dt * 2.0))
 	if pad and aiming: turn += pull * minf(1.0, dt * 2.2)
 	yaw = wrapf(yaw + turn.x, -PI, PI)
 	var rise := kick * minf(1, dt * 22)
@@ -551,10 +729,27 @@ func _camera(dt: float, at: Vector3, alive: bool, aiming: bool) -> void:
 		for k in others:
 			if not others[k].dead and others[k].av.visible: watch = k
 	if pawn.gliding and alive: back = 6.5
-	var eye := at + Vector3(0, 1.15 if pawn.crouched and alive else 1.6, 0)
+	eye_h = lerpf(eye_h, 1.15 if pawn.crouched and alive else 1.6, 1 - exp(-dt * 16)) # eased, never a snap
+	dip = lerpf(dip, 0.0, 1 - exp(-dt * 5))
+	tread = lerpf(tread, (av.gait.sink.x if av and alive and av.trudge > 0 else 0.0) * (0.05 if aiming else [0.16, 0.36, 0.0][av.heft]), 1 - exp(-dt * 30)) # each step comes through, less so when aiming
+	var eye := at + Vector3(0, eye_h - dip * 0.6 + (0.0 if scoped else tread), 0)
 	var piv := eye + Basis(Vector3.UP, yaw) * Vector3(0.45, 0.05, 0)
+	if pawn.car >= 0 and alive:
+		var k: Dictionary = Cars.KINDS[arena.cars.list[pawn.car].kind]
+		back = k.l * 1.5 + 2.6
+		eye = at + Vector3(0, k.roof + 0.45, 0)
+		piv = eye
+		cam.fov = lerpf(72, 84, clampf(pawn.velocity.length() / 26.0, 0, 1))
 	if not pawn.ray(eye, piv).is_empty(): piv = eye
 	var f := Rules.forward(yaw, pitch)
+	if pawn.car >= 0 and alive: # something close behind: look down from higher up instead of from inside the car
+		var lift := 0.0
+		for q in [0.0, 0.3, 0.6, 0.95]:
+			lift = q
+			var f2 := Rules.forward(yaw, maxf(pitch - q, -1.4))
+			if pawn.ray(piv, piv - f2 * back * 0.8).is_empty(): break
+		over = lerpf(over, lift, 1 - exp(-dt * 5))
+		f = Rules.forward(yaw, maxf(pitch - over, -1.4))
 	var goal := piv - f * back
 	var hit := pawn.ray(piv, goal - f * 0.25)
 	if not hit.is_empty(): goal = piv - f * maxf(0.15, piv.distance_to(hit.position) - 0.25)
@@ -563,6 +758,7 @@ func _camera(dt: float, at: Vector3, alive: bool, aiming: bool) -> void:
 	shake = move_toward(shake, 0, dt * 2.2)
 	if shake > 0: cam.rotate_object_local(Vector3(randf() - 0.5, randf() - 0.5, randf() - 0.5).normalized(), shake * shake * 0.05)
 	if pawn.gliding and alive: cam.rotate_object_local(Vector3.BACK, -bank * 0.10)
+	if av and alive and av.trudge > 0 and not scoped: cam.rotate_object_local(Vector3.BACK, av.gait.side * -0.0045 * av.lean)
 	reach = 0.0
 	if scoped:
 		var seen := pawn.ray(goal, goal + f * 400)

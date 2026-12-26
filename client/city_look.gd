@@ -11,18 +11,18 @@ static func facade(style: int, round_ := false) -> ShaderMaterial:
 	if made.has(k): return made[k]
 	# texture, wall, between windows, glass, mirror, tile, bay, floor, window share, bars, depth, shop
 	var p: Array = [
-		["marble_01", Color(0.94, 1.0, 1.08), Color(0.40, 0.38, 0.35), Color(0.16, 0.20, 0.23), 0.25, 3.0, 2.3, 3.4, Vector2(0.52, 0.62), 1.0, 0.34, 4.8],
-		["brick_wall_006", Color(0.92, 0.72, 0.58), Color(0.55, 0.40, 0.30), Color(0.17, 0.20, 0.22), 0.22, 2.6, 2.7, 3.3, Vector2(0.48, 0.56), 1.0, 0.26, 4.4],
-		["white_plaster_02", Color(0.70, 0.74, 0.77), Color(0.20, 0.25, 0.28), Color(0.40, 0.49, 0.55), 0.80, 4.0, 1.7, 3.8, Vector2(0.92, 0.80), 0.0, 0.10, 5.2],
-		["metal_plate_02", Color(0.42, 0.30, 0.19), Color(0.13, 0.10, 0.08), Color(0.24, 0.24, 0.22), 0.66, 4.0, 1.5, 3.7, Vector2(0.80, 0.74), 0.0, 0.26, 5.2],
-		["white_plaster_02", Color(1.6, 1.58, 1.50), Color(1.4, 1.38, 1.30), Color(0.18, 0.26, 0.32), 0.55, 4.0, 3.2, 3.6, Vector2(0.70, 0.72), 0.0, 0.42, 5.0],
-		["white_plaster_02", Color(0.75, 0.85, 0.80), Color(0.12, 0.27, 0.24), Color(0.32, 0.47, 0.44), 0.72, 4.0, 1.4, 3.6, Vector2(0.90, 0.62), 0.0, 0.10, 5.0],
-		["white_plaster_02", Color(0.86, 0.50, 0.36), Color(0.80, 0.46, 0.33), Color(0.16, 0.18, 0.20), 0.20, 3.0, 2.5, 3.3, Vector2(0.44, 0.62), 1.0, 0.28, 4.2],
-		["metal_plate_02", Color(1.1, 1.12, 1.14), Color(0.34, 0.37, 0.40), Color(0.34, 0.42, 0.48), 0.74, 4.0, 2.0, 3.7, Vector2(0.95, 0.56), 0.0, 0.14, 5.2]][style]
+		["sandstone_blocks_08", Color(0.98, 1.06, 1.19), Color(0.40, 0.38, 0.35), Color(0.30, 0.36, 0.40), 0.30, 3.6, 2.3, 3.4, Vector2(0.52, 0.62), 1.0, 0.34, 4.8, 0.55, Color(0.62, 0.59, 0.52)],
+		["brick_wall_09", Color(1.10, 0.86, 0.74), Color(0.42, 0.29, 0.22), Color(0.30, 0.36, 0.40), 0.26, 2.6, 2.7, 3.3, Vector2(0.46, 0.58), 1.0, 0.26, 4.6, 0.75, Color(0.60, 0.56, 0.48)],
+		["white_plaster_02", Color(0.50, 0.53, 0.56), Color(0.10, 0.13, 0.15), Color(0.50, 0.62, 0.70), 0.72, 4.0, 1.7, 3.8, Vector2(0.93, 0.82), 0.0, 0.10, 5.2, 0.35, Color(0.4, 0.4, 0.4)],
+		["metal_plate_02", Color(0.42, 0.30, 0.19), Color(0.10, 0.075, 0.055), Color(0.42, 0.40, 0.36), 0.58, 4.0, 1.5, 3.7, Vector2(0.80, 0.74), 0.0, 0.26, 5.2, 0.4, Color(0.3, 0.25, 0.2)],
+		["white_plaster_02", Color(1.35, 1.32, 1.24), Color(1.15, 1.12, 1.05), Color(0.32, 0.40, 0.46), 0.46, 4.0, 3.2, 3.6, Vector2(0.70, 0.72), 0.0, 0.42, 5.0, 0.4, Color(0.6, 0.6, 0.58)],
+		["white_plaster_02", Color(0.52, 0.60, 0.56), Color(0.055, 0.14, 0.12), Color(0.36, 0.54, 0.50), 0.66, 4.0, 1.4, 3.6, Vector2(0.90, 0.64), 0.0, 0.10, 5.0, 0.3, Color(0.4, 0.45, 0.42)],
+		["brick_wall_001", Color(1.25, 1.02, 0.92), Color(0.30, 0.18, 0.13), Color(0.28, 0.32, 0.36), 0.24, 2.4, 2.5, 3.3, Vector2(0.44, 0.62), 1.0, 0.28, 4.5, 0.85, Color(0.50, 0.42, 0.34)],
+		["metal_plate_02", Color(1.0, 1.02, 1.04), Color(0.24, 0.27, 0.30), Color(0.44, 0.54, 0.62), 0.66, 4.0, 2.0, 3.7, Vector2(0.95, 0.58), 0.0, 0.14, 5.2, 0.35, Color(0.5, 0.5, 0.5)]][style]
 	var m := ShaderMaterial.new()
 	m.shader = load("res://world/shaders/facade.gdshader")
 	var d := "res://assets/textures/%s/" % p[0]
-	for q in [["wall_a", Scenery.tex(d + "diffuse.jpg")], ["wall_n", Scenery.tex(d + "nor_gl.jpg")], ["noise_tex", Scenery.noise()], ["wall", p[1]], ["band", p[2]], ["glass", p[3]], ["mirror", p[4]], ["tile", p[5]], ["bay", p[6]], ["floor_h", p[7]], ["open", p[8]], ["sash", p[9]], ["deep", p[10]], ["shop", p[11]]]: m.set_shader_parameter(q[0], q[1])
+	for q in [["wall_a", Scenery.tex(d + "diffuse.jpg")], ["wall_n", Scenery.tex(d + "nor_gl.jpg")], ["noise_tex", Scenery.noise()], ["wall", p[1]], ["band", p[2]], ["glass", p[3]], ["mirror", p[4]], ["tile", p[5]], ["bay", p[6]], ["floor_h", p[7]], ["open", p[8]], ["sash", p[9]], ["deep", p[10]], ["shop", p[11]], ["vary", p[12]], ["trim", p[13]], ["rooms", Scenery.tex("res://assets/city/rooms.png")], ["signs", Scenery.tex("res://assets/city/signs.png")]]: m.set_shader_parameter(q[0], q[1])
 	made[k] = m
 	return m
 
@@ -31,7 +31,7 @@ static func light(s: Scenery, q: int) -> void:
 	s.add_child(l)
 	l.look_at_from_position(Vector3.ZERO, -sun())
 	l.light_color = Color(1.0, 0.94, 0.84)
-	l.light_energy = 3.1
+	l.light_energy = 3.5
 	l.shadow_enabled = true
 	l.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS if q > 0 else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	l.directional_shadow_max_distance = [90.0, 140.0, 200.0][q]
@@ -47,7 +47,7 @@ static func light(s: Scenery, q: int) -> void:
 	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	e.ambient_light_color = Color(0.86, 0.90, 0.96)
 	e.ambient_light_sky_contribution = 0.45
-	e.ambient_light_energy = 0.75
+	e.ambient_light_energy = 0.62
 	e.tonemap_mode = Environment.TONE_MAPPER_AGX
 	e.tonemap_exposure = 1.05
 	e.glow_enabled = q > 0
@@ -126,13 +126,14 @@ static func build(s: Scenery, q: int) -> void:
 	var stone := s.mat("concrete_wall_008", Color(0.74, 0.73, 0.70), 3.0)
 	var iron := Kit.shell(Color(0.035, 0.038, 0.04), 0.5, 0.5)
 	_towers(s, stone)
+	_dressing(s, stone, iron)
 	_crowns(s, stone, iron)
 	_halls(s, stone)
 	_escapes(s, iron)
 	_greens(s, q)
-	_traffic(s)
 	_street(s, stone, iron)
 	_screens(s, iron)
+	PlacesLook.build(s, q)
 	_highline(s, iron)
 	_skyline(s, iron)
 
@@ -180,6 +181,72 @@ static func _towers(s: Scenery, stone: Material) -> void:
 	for t in a.rounds_: if t[1] > 10: # the arena drum
 		s.put(facade(City.STONE), Transform3D(Basis.from_scale(Vector3(t[1], t[2], t[1])), t[0] + Vector3(0, t[2] / 2, 0)), Kit.tube(1.0, 1.0, 1.0, 64))
 	many(s, hedge[0], hedge[1], 260.0, false)
+
+# What sticks out of the walls near the street: awnings, hanging signs, brackets under the cornices, air conditioners,
+# and stone round the windows of the buildings you can enter. None of it is solid.
+static func _dressing(s: Scenery, stone: Material, iron: Material) -> void:
+	var a := s.arena
+	var r := RandomNumberGenerator.new()
+	r.seed = 8
+	var cloth: Array = []
+	for c in [Color(0.04, 0.16, 0.10), Color(0.33, 0.045, 0.035), Color(0.045, 0.085, 0.19), Color(0.60, 0.55, 0.44), Color(0.03, 0.032, 0.035), Color(0.42, 0.20, 0.04)]: cloth.append(Kit.shell(c, 0.95, 0.0))
+	var pale := Kit.shell(Color(0.66, 0.63, 0.55), 0.9, 0.0)
+	var unit := Kit.shell(Color(0.52, 0.52, 0.49), 0.6, 0.2)
+	var dark := Kit.shell(Color(0.03, 0.03, 0.032), 0.8, 0.0)
+	for t in a.towers:
+		var at: Vector3 = t[0]
+		var z: Vector3 = t[1]
+		var style: int = t[2]
+		var old: bool = style in [City.STONE, City.BRICK, City.BROWN]
+		var set_: Vector4 = {City.STONE: Vector4(2.3, 3.4, 4.8, 0.62), City.BRICK: Vector4(2.7, 3.3, 4.6, 0.58), City.BROWN: Vector4(2.5, 3.3, 4.5, 0.62)}.get(style, Vector4.ZERO) # bay, floor, street floor, window share: as in facade()
+		for side in 4:
+			var turn := Basis(Vector3.UP, side * PI / 2)
+			var wide: float = z.x if side % 2 == 0 else z.z
+			var out: float = (z.z if side % 2 == 0 else z.x) / 2
+			var face := Transform3D(turn, at) * Transform3D(Basis.IDENTITY, Vector3(0, 0, out)) # Z out of the wall
+			if old and z.y > 6.0 and at.y < 60.0: # brackets
+				var n := int(wide / 1.15)
+				for k in n: s.slab(stone, face * Vector3(-wide / 2 + (k + 0.5) * wide / n, z.y - 0.42, 0.16), Vector3(0.12, 0.46, 0.34), turn)
+			if at.y > 5.0: continue
+			var clear: Vector3 = face * Vector3(0, 0, 2.6)
+			if not a.open(clear.x, clear.z): continue
+			var shops := maxi(1, roundi(wide / 4.2))
+			for k in shops:
+				var x := -wide / 2 + (k + 0.5) * wide / shops
+				var w := wide / shops * 0.86
+				var die := r.randf()
+				var top: float = (set_.z if old else 5.1) - 0.78
+				if die < (0.42 if old else 0.12): # awning: cloth on a frame, with a hanging edge
+					var c: Material = cloth[r.randi() % cloth.size()]
+					var slope := turn * Basis(Vector3.RIGHT, 0.42)
+					if r.randf() < 0.4: # striped
+						for q in 8: s.slab(c if q % 2 else pale, face * Vector3(x - w / 2 + (q + 0.5) * w / 8, top - 0.27, 0.62), Vector3(w / 8, 0.035, 1.36), slope)
+						for q in 8: s.slab(c if q % 2 else pale, face * Vector3(x - w / 2 + (q + 0.5) * w / 8, top - 0.68, 1.24), Vector3(w / 8, 0.26, 0.02), turn)
+					else:
+						s.slab(c, face * Vector3(x, top - 0.27, 0.62), Vector3(w, 0.035, 1.36), slope)
+						s.slab(c, face * Vector3(x, top - 0.68, 1.24), Vector3(w, 0.26, 0.02), turn)
+					for q in [-0.5, 0.5]: s.slab(iron, face * Vector3(x + q * (w - 0.06), top - 0.56, 0.62), Vector3(0.03, 0.03, 1.24), turn)
+				elif die < 0.62: # a sign hung out over the pavement
+					var c: Material = cloth[r.randi() % cloth.size()]
+					s.slab(iron, face * Vector3(x + w / 2 + 0.05, top + 0.42, 0.45), Vector3(0.05, 0.05, 0.9), turn)
+					s.slab(c, face * Vector3(x + w / 2 + 0.05, top - 0.02, 0.50), Vector3(0.07, 0.72, 0.62), turn)
+					s.slab(pale, face * Vector3(x + w / 2 + 0.05, top - 0.02, 0.50), Vector3(0.085, 0.46, 0.38), turn)
+				if old: # a lamp between shops
+					s.slab(iron, face * Vector3(x - w / 2 - 0.18, 2.72, 0.14), Vector3(0.10, 0.34, 0.22), turn)
+					s.slab(Kit.glow(Color(1.0, 0.82, 0.55), 1.5), face * Vector3(x - w / 2 - 0.18, 2.70, 0.20), Vector3(0.11, 0.20, 0.13), turn)
+			if not old: continue
+			var n := maxi(1, roundi(wide / set_.x))
+			for f in int((minf(z.y, 24.0) - set_.z) / set_.y): # air conditioners in some windows
+				for k in n:
+					if r.randf() > 0.09: continue
+					var p := face * Vector3(-wide / 2 + (k + 0.5) * wide / n, set_.z + (f + 0.5 - set_.w / 2) * set_.y + 0.22, 0.12)
+					s.slab(unit, p, Vector3(0.66, 0.42, 0.52), turn)
+					s.slab(dark, p + turn * Vector3(0, 0, 0.262), Vector3(0.56, 0.32, 0.01), turn)
+	for w in a.windows: # sill and lintel
+		var t: Transform3D = w[0]
+		var out := Buildings.T / 2
+		s.slab(stone, t * Vector3(0, -(Buildings.LINTEL - Buildings.SILL) / 2 - 0.05, out + 0.03), Vector3(1.62, 0.12, 0.16), t.basis)
+		s.slab(stone, t * Vector3(0, (Buildings.LINTEL - Buildings.SILL) / 2 + 0.11, out + 0.01), Vector3(1.66, 0.24, 0.10), t.basis)
 
 static func facade_trim() -> Material: return Kit.shell(Color(0.33, 0.17, 0.11), 0.8, 0.0)
 
@@ -306,54 +373,6 @@ static func _greens(s: Scenery, q: int) -> void:
 		var y := a.height(x, z)
 		if y > 1.4: tufts.append(Transform3D(Basis(Vector3.UP, r.randf() * TAU).scaled(Vector3.ONE * r.randf_range(0.7, 1.3)), Vector3(x, y - 0.02, z)))
 	many(s, tuft, tufts, [28.0, 42.0, 60.0][q], false, 16.0)
-
-static func _car(kind: int) -> ArrayMesh:
-	var k := "car%d" % kind
-	if made.has(k): return made[k]
-	var body := Kit.shell([TAXI, Color(0.80, 0.81, 0.80), Color(0.06, 0.16, 0.14), Color(0.10, 0.20, 0.36)][kind], 0.22, 0.25)
-	var glass := Kit.shell(Color(0.012, 0.018, 0.024), 0.06, 0.5)
-	var dark := Kit.shell(Color(0.025, 0.026, 0.028), 0.7, 0.1)
-	var rim := Kit.shell(Color(0.55, 0.56, 0.58), 0.3, 0.8)
-	var kit := Kit.new()
-	kit.add(Kit.block(Vector3(1.86, 0.52, 4.5), 0.20), body, Vector3(0, 0.62, 0)).add(Kit.block(Vector3(1.78, 0.30, 4.36), 0.10), dark, Vector3(0, 0.36, 0))
-	kit.add(Kit.block(Vector3(1.62, 0.56, 1.75), 0.08), glass, Vector3(0, 1.10, 0.30)) # cabin, raked at both ends
-	kit.add(Kit.block(Vector3(1.52, 0.10, 1.10), 0.04), glass, Vector3(0, 1.09, -0.72), Vector3(-33, 0, 0)).add(Kit.block(Vector3(1.52, 0.10, 0.95), 0.04), glass, Vector3(0, 1.10, 1.28), Vector3(36, 0, 0))
-	kit.add(Kit.block(Vector3(1.50, 0.34, 0.8), 0.05), glass, Vector3(0, 0.96, -0.62)).add(Kit.block(Vector3(1.50, 0.34, 0.8), 0.05), glass, Vector3(0, 0.96, 1.18))
-	kit.add(Kit.block(Vector3(1.56, 0.09, 1.72), 0.04), body, Vector3(0, 1.40, 0.28)).add(Kit.block(Vector3(1.70, 0.16, 1.25), 0.07), body, Vector3(0, 0.85, -1.50))
-	for x in [-1, 1]:
-		kit.add(Kit.block(Vector3(0.07, 0.09, 1.18), 0.02), body, Vector3(x * 0.76, 1.13, -0.76), Vector3(-33, 0, 0)).add(Kit.block(Vector3(0.07, 0.10, 1.02), 0.02), body, Vector3(x * 0.76, 1.14, 1.31), Vector3(36, 0, 0))
-		kit.add(Kit.block(Vector3(0.06, 0.56, 0.12), 0.02), body, Vector3(x * 0.80, 1.12, 0.30))
-		for z in [-1.42, 1.38]:
-			kit.add(Kit.tube(0.34, 0.34, 0.24, 24), dark, Vector3(x * 0.82, 0.34, z), Vector3(0, 0, 90)).add(Kit.tube(0.22, 0.22, 0.26, 16), rim, Vector3(x * 0.825, 0.34, z), Vector3(0, 0, 90))
-		kit.add(Kit.block(Vector3(0.46, 0.07, 0.06), 0.02), Kit.glow(Color(1.0, 0.97, 0.9), 1.6), Vector3(x * 0.60, 0.70, -2.22)).add(Kit.block(Vector3(0.52, 0.06, 0.06), 0.02), Kit.glow(Color(1.0, 0.05, 0.03), 1.4), Vector3(x * 0.58, 0.74, 2.22))
-		kit.add(Kit.block(Vector3(0.16, 0.12, 0.10), 0.03), body, Vector3(x * 0.99, 0.98, -0.62)).add(Kit.block(Vector3(0.02, 0.03, 0.18), 0.008), rim, Vector3(x * 0.935, 0.80, 0.25))
-		if kind == 0: # chequer band
-			for i in 14: kit.add(Kit.block(Vector3(0.012, 0.065, 0.10), 0.002), dark, Vector3(x * 0.932, 0.62 + (i % 2) * 0.065, -0.9 + i * 0.15))
-	if kind == 0: kit.add(Kit.block(Vector3(0.62, 0.17, 0.20), 0.04), Kit.glow(Color(1.0, 0.86, 0.45), 1.3), Vector3(0, 1.55, 0.2))
-	made[k] = kit.build()
-	return made[k]
-
-static func _bus() -> ArrayMesh:
-	if made.has("bus"): return made["bus"]
-	var kit := Kit.new()
-	var body := Kit.shell(Color(0.82, 0.84, 0.86), 0.25, 0.3)
-	var blue := Kit.shell(Color(0.03, 0.17, 0.42), 0.3, 0.2)
-	var glass := Kit.shell(Color(0.012, 0.018, 0.024), 0.06, 0.5)
-	var dark := Kit.shell(Color(0.025, 0.026, 0.028), 0.7, 0.1)
-	kit.add(Kit.block(Vector3(2.4, 2.55, 9.6), 0.22), body, Vector3(0, 1.68, 0)).add(Kit.block(Vector3(2.43, 0.42, 9.3), 0.08), blue, Vector3(0, 0.98, 0))
-	kit.add(Kit.block(Vector3(2.44, 0.95, 8.6), 0.08), glass, Vector3(0, 1.98, 0.1)).add(Kit.block(Vector3(2.1, 1.25, 0.2), 0.08), glass, Vector3(0, 1.85, -4.76)).add(Kit.block(Vector3(1.7, 0.26, 0.1), 0.03), Kit.glow(Color(1.0, 0.62, 0.15), 1.8), Vector3(0, 2.68, -4.80))
-	for i in 6: for x in [-1, 1]: kit.add(Kit.block(Vector3(0.03, 0.98, 0.09), 0.01), body, Vector3(x * 1.222, 1.98, -3.4 + i * 1.45))
-	for x in [-1, 1]:
-		for z in [-3.1, 2.9]: kit.add(Kit.tube(0.48, 0.48, 0.3, 24), dark, Vector3(x * 1.08, 0.48, z), Vector3(0, 0, 90))
-		kit.add(Kit.block(Vector3(0.3, 0.16, 0.06), 0.02), Kit.glow(Color(1.0, 0.97, 0.9), 1.6), Vector3(x * 0.85, 0.75, -4.80))
-	made["bus"] = kit.build()
-	return made["bus"]
-
-static func _traffic(s: Scenery) -> void:
-	var kinds := [[], [], [], [], []]
-	for q in s.arena.rides: kinds[4 if q[1] == 1 else [0, 0, 0, 0, 0, 1, 1, 2, 3, 0][posmod(q[2], 10)]].append(q[0])
-	for i in 4: many(s, _car(i), kinds[i])
-	many(s, _bus(), kinds[4])
 
 static func _escapes(s: Scenery, iron: Material) -> void:
 	for h in s.arena.houses:

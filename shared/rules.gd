@@ -1,6 +1,6 @@
 class_name Rules
 # Every number the client and server must agree on.
-const VERSION := 9
+const VERSION := 13
 const PORT := 7777
 const DT := 1.0 / 60.0
 const MAX_PLAYERS := 16
@@ -29,6 +29,11 @@ const GUNS := [
 	{"name": "Needle", "dmg": 90, "rpm": 38, "mag": 5, "res": 15, "reload": 2.9, "hip": 5.0, "aim": 0.05, "pellets": 1, "auto": false, "kick": 4.0, "far": 200.0, "speed": 700.0, "big": 1.4, "scope": [8.0, 4.0]},
 	{"name": "Magpie", "dmg": 12, "rpm": 850, "mag": 28, "res": 112, "reload": 1.6, "hip": 2.0, "aim": 1.3, "pellets": 1, "auto": true, "kick": 0.42, "far": 22.0, "speed": 300.0, "big": 0.65},
 	{"name": "Foghorn", "dmg": 19, "rpm": 480, "mag": 60, "res": 120, "reload": 4.2, "hip": 4.0, "aim": 0.8, "pellets": 1, "auto": true, "kick": 0.75, "far": 60.0, "speed": 440.0, "big": 1.05},
+	{"name": "Rattler", "dmg": 15, "rpm": 720, "mag": 75, "res": 150, "reload": 3.6, "hip": 3.4, "aim": 1.0, "pellets": 1, "auto": true, "kick": 0.60, "far": 50.0, "speed": 430.0, "big": 0.95},
+	{"name": "Hailstorm", "dmg": 9, "rpm": 1200, "mag": 120, "res": 240, "reload": 5.0, "hip": 3.0, "aim": 1.9, "pellets": 1, "auto": true, "kick": 0.30, "far": 30.0, "speed": 380.0, "big": 0.9},
+	{"name": "Anvil", "dmg": 30, "rpm": 330, "mag": 20, "res": 80, "reload": 2.6, "hip": 3.4, "aim": 0.45, "pellets": 1, "auto": true, "kick": 1.35, "far": 80.0, "speed": 520.0, "big": 1.15},
+	{"name": "Cricket", "dmg": 13, "rpm": 950, "mag": 22, "res": 110, "reload": 1.4, "hip": 2.4, "aim": 1.7, "pellets": 1, "auto": true, "kick": 0.75, "far": 14.0, "speed": 280.0, "big": 0.6},
+	{"name": "Tumbler", "dmg": 7, "rpm": 210, "mag": 8, "res": 32, "reload": 3.2, "hip": 4.6, "aim": 3.6, "pellets": 8, "auto": true, "kick": 2.2, "far": 10.0, "speed": 260.0, "big": 1.2},
 ]
 # Things to throw; loot number FRAGS + n. speed m/s, blast radius m, damage at the middle, bounce, goes off on contact
 const BOMBS := [
@@ -36,12 +41,13 @@ const BOMBS := [
 	{"name": "Smoke", "hint": "hides you", "speed": 17.0, "fuse": 2.4, "blast": 5.5, "harm": 0.0, "bounce": 0.42, "touch": false, "most": 4},
 	{"name": "Skipper", "hint": "long range, bursts on contact", "speed": 31.0, "fuse": 6.0, "blast": 4.6, "harm": 88.0, "bounce": 0.4, "touch": true, "most": 4},
 	{"name": "Kettle", "hint": "short range, huge blast", "speed": 11.5, "fuse": 3.2, "blast": 12.0, "harm": 170.0, "bounce": 0.18, "touch": false, "most": 2}]
+const FINDS := {2: 14, 1: 9, 5: 11, 6: 8, 3: 13, 4: 9, 7: 10, 8: 5, 9: 9, 10: 7, 11: 5} # how often each gun lies about, of 100
 const CELL := 45.0 # health from a repair cell; a repair kit restores everything
 const CELL_T := 2.2
 const KIT_T := 4.0
 const SMOKE_R := 5.5
 const SMOKE_T := 14.0
-const OWN := 63 # numbers in a snapshot before the list of other players
+const OWN := 65 # numbers in a snapshot before the list of other players
 const EACH := 10 # numbers for each of those
 static var _tuned := {}
 
@@ -63,7 +69,7 @@ static func tuned(g: int, fits: int) -> Dictionary:
 	return _tuned[k]
 
 static func can_fit(g: int, bit: int) -> bool:
-	return not (bit == SCOPE and (GUNS[g].has("scope") or g == 1))
+	return not (bit == SCOPE and (GUNS[g].has("scope") or GUNS[g].pellets > 1))
 
 static func loot_name(t: int) -> String:
 	if t < 100: return GUNS[t].name + ("  (%dx scope)" % int(GUNS[t].scope[0]) if GUNS[t].has("scope") else "")

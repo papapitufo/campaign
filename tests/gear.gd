@@ -55,13 +55,30 @@ func _run() -> void:
 		sv.cans.append([a, q[0], v.position + Vector3(q[1], 0.3, 0), Vector3.ZERO, 0.02]); await steps(4)
 		ok("%s hurts at %.0f m" % [Rules.BOMBS[q[0]].name, q[1]], v.hp < 75, "%.0f health left" % v.hp)
 		if not v.alive: ok("survives one", false); v.alive = true
+	# doors
+	var dn := 0
+	for k in sv.arena.doors.size(): if sv.arena.doors[k].kind == "wood": dn = k
+	var door: Dictionary = sv.arena.doors[dn]; var o: Transform3D = door.o; var was_at := a.position; var was_yaw := h.yaw
+	for k in sv.loot.keys(): if sv.loot[k][1].distance_to(o.origin) < 7: sv.loot.erase(k)
+	h.yaw = atan2(o.basis.z.x, o.basis.z.z); a.position = o * Vector3(0, 0.1, 1.3); a.velocity = Vector3.ZERO; await steps(20)
+	await press(Rules.USE); ok("opens a door", door.state == 1)
+	var other: Pawn = sv.pawns[2]; var other_at := other.position; other.position = o * Vector3(0.2, 0.05, 0); await steps(5)
+	await press(Rules.USE); ok("does not shut on somebody", door.state == 1)
+	other.position = other_at; await steps(5)
+	await press(Rules.USE); ok("shuts it", door.state == 0)
+	h.yaw += PI; await steps(5); await press(Rules.USE); ok("not with its back turned", door.state == 0); h.yaw -= PI
+	sv._drop(9, o * Vector3(0, 0.1, 1.2), 20, 20, true); await steps(5); var held := a.slots.map(func(q): return q[0])
+	await press(Rules.USE); ok("a gun at its feet goes first", door.state == 0 and a.slots.map(func(q): return q[0]) != held)
+	for k in sv.loot.keys(): if sv.loot[k][1].distance_to(o.origin) < 7: sv.loot.erase(k)
+	a.position = was_at; h.yaw = was_yaw; await steps(5)
+	sv._blast(o * Vector3(0, 0.5, 1.5), 7.5, 1.0, a, 100); ok("a blast throws it open", door.state == 1)
 	# cars
 	var n := -1
-	for c in sv.arena.cars.list: if n < 0 and c.kind == Cars.SEDAN and absf(c.t.origin.x - 50) < 6 and absf(c.t.basis.z.z) > 0.9 and a.ray(c.t * Vector3(0, 0.7, -2.5), c.t * Vector3(0, 0.7, -22)).is_empty(): n = c.id # with a clear road ahead
+	for c in sv.arena.cars.list: if n < 0 and c.kind == Cars.SEDAN and City.AVENUES.any(func(q): return absf(c.t.origin.x - q) < 6) and absf(c.t.basis.z.z) > 0.9 and a.ray(c.t * Vector3(0, 0.7, -2.5), c.t * Vector3(0, 0.7, -22)).is_empty(): n = c.id # with a clear road ahead
 	var c: Dictionary = sv.arena.cars.list[n]
 	a.position = c.t * Vector3(-1.6, 0.1, 0); a.velocity = Vector3.ZERO; await steps(20)
 	for k in sv.loot.keys(): if sv.loot[k][1].distance_to(a.position) < 4: sv.loot.erase(k)
-	await press(Rules.USE); ok("gets in", a.car == n and c.driver == a.id)
+	await press(Rules.USE); ok("gets in", a.car == n and c.driver == a.id, "car %d at %s, robot at %s, near %d, health %.0f, armed %s" % [n, c.t.origin, a.position, sv.arena.cars.near(a.position), a.hp, a.alive])
 	h.move = Vector2(0, -1); await steps(100); ok("drives off", a.velocity.length() > 5, "%.1f m/s after 1.7 s, moved %.1f m" % [a.velocity.length(), a.position.distance_to(c.t.origin)])
 	h.move = Vector2(0, 1); await steps(40); h.move = Vector2.ZERO; await steps(90)
 	await press(Rules.USE); ok("gets out beside it", a.car < 0 and a._fits(Pawn.tall, a.position + Vector3(0, 0.1, 0)) and c.body.collision_layer == 1, "%.1f m from the middle" % a.position.distance_to(c.t.origin))

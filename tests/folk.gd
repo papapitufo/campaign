@@ -25,7 +25,7 @@ const FLAT := [Color.WHITE, Color.WHITE, Color(0.09, 0.09, 0.10), Color(0.42, 0.
 func _ply(f: Folk, path: String) -> void:
 	var v := PackedStringArray(); var n := 0
 	for mi: MeshInstance3D in f.find_children("*", "MeshInstance3D", true, false):
-		if mi == f.av.sail or mi.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY or (mi.has_meta("lod") and mi.get_meta("lod") != 1): continue
+		if f.av.sail.is_ancestor_of(mi) or mi.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY or (mi.has_meta("lod") and mi.get_meta("lod") != 1): continue
 		var t := f.global_transform.affine_inverse() * mi.global_transform
 		for s in mi.mesh.get_surface_count():
 			var a := mi.mesh.surface_get_arrays(s); var m := mi.get_active_material(s)

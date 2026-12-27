@@ -7,11 +7,13 @@ const H := 3.3
 const STORE_H := 5.6
 const DINER_H := 3.7
 const MEZZ := 2.95
+const HALL_H := 7.4
+const DECK_H := 3.0
 
-static func height_of(plan: String) -> float: return {"store": STORE_H, "diner": DINER_H, "office": H * 3, "atrium": H * 3}[plan]
+static func height_of(plan: String) -> float: return Venues.TALL[plan] if Venues.TALL.has(plan) else {"store": STORE_H, "diner": DINER_H, "office": H * 3, "atrium": H * 3, "theatre": HALL_H, "garage": DECK_H * 3}[plan]
 
 static func build(a: Arena, plan: String, base: Transform3D, w: float, d: float, skin: int, roof: bool, brand: int) -> void:
-	var h := {"t": base, "w": w, "d": d, "floors": 3 if plan in ["office", "atrium"] else (2 if plan == "store" else 1), "skin": skin, "doors": [], "decks": [], "canopies": [], "plan": plan, "brand": brand, "tall": height_of(plan), "flights": [], "roof": roof, "bits": []}
+	var h := {"t": base, "w": w, "d": d, "floors": Venues.STOREYS[plan] if Venues.STOREYS.has(plan) else 3 if plan in ["office", "atrium", "garage"] else (2 if plan in ["store", "theatre"] else 1), "skin": skin, "doors": [], "decks": [], "canopies": [], "plan": plan, "brand": brand, "tall": height_of(plan), "flights": [], "roof": roof, "bits": []}
 	a.houses.append(h)
 	a._box(base, Vector3(0, -0.72, 0), Vector3(w + 0.3, 1.54, d + 0.3), 20)
 	match plan:
@@ -19,6 +21,10 @@ static func build(a: Arena, plan: String, base: Transform3D, w: float, d: float,
 		"diner": _diner(a, h)
 		"office": _office(a, h)
 		"atrium": _atrium(a, h)
+		"theatre": _theatre(a, h)
+		"garage": _garage(a, h)
+		_: Venues.build(a, h)
+	Stock.fill(a, h)
 	var top: float = h.tall
 	a._box(base, Vector3(0, top - 0.11, 0), Vector3(w - T * 2, 0.22, d - T * 2), 20)
 	if roof: # nothing above: the roof is there to be climbed
@@ -43,7 +49,13 @@ static func _wall(a: Arena, h: Dictionary, f: Transform3D, long: float, tall: fl
 		if tall - q[3] > 0.02: piece.call(Vector3(mid, (q[3] + tall) / 2, 0), Vector3(wide, tall - q[3], thick))
 		var o := f * Transform3D(Basis.IDENTITY, Vector3(mid, 0, 0))
 		match q[4]:
-			"door": h.doors.append(o)
+			"door":
+				h.doors.append(o)
+				a.doorways.append([o, wide, q[3], ("slide" if h.plan == "store" else "glass") if wide > 1.7 else "steel"])
+			"gate": h.doors.append(o)
+			"room": # inside a building: one leaf
+				a.doorways.append([o, wide, q[3], "room"])
+				h.get_or_add("inner", []).append(o)
 			"glass": a.solids.append(o * Transform3D(Basis.from_scale(Vector3(wide, q[3] - q[2], 0.06)), Vector3(0, (q[2] + q[3]) / 2, 0)))
 		h.bits.append(["hole", o, wide, q[2], q[3], q[4], thick])
 		at = q[1]
@@ -78,7 +90,9 @@ static func _flight(a: Arena, h: Dictionary, foot: Vector3, head: Vector3, wide:
 	h.bits.append(["stairs", h.t * Transform3D(turn, foot), Vector3(wide, run.y, flat.length()), 0])
 
 static func _slab(a: Arena, h: Dictionary, y: float, x0: float, x1: float, z0: float, z1: float) -> void:
-	if x1 - x0 > 0.05 and z1 - z0 > 0.05: a._box(h.t, Vector3((x0 + x1) / 2, y - 0.11, (z0 + z1) / 2), Vector3(x1 - x0, 0.22, z1 - z0), 20)
+	if x1 - x0 < 0.05 or z1 - z0 < 0.05: return
+	a._box(h.t, Vector3((x0 + x1) / 2, y - 0.11, (z0 + z1) / 2), Vector3(x1 - x0, 0.22, z1 - z0), 20)
+	h.bits.append(["deck", h.t * Transform3D(Basis.IDENTITY, Vector3((x0 + x1) / 2, y, (z0 + z1) / 2)), Vector3(x1 - x0, 0.22, z1 - z0), 0])
 
 static func _rail(a: Arena, h: Dictionary, y: float, from: Vector2, to: Vector2) -> void:
 	var mid := (from + to) / 2
@@ -118,7 +132,7 @@ static func _store(a: Arena, h: Dictionary) -> void:
 	if room > 6.6: _put(a, h, "wallshelf", Vector3(x1 - 0.24, 0.04, back + 5.6), Vector3(2.0, 2.0, 0.42), -PI / 2)
 	_put(a, h, "wallshelf", Vector3(-x1 + 0.24, 0.04, z1 - 2.3), Vector3(1.6, 2.0, 0.42), PI / 2) if room > 7.2 else null
 	_put(a, h, "counter", Vector3(x1 - 1.55, 0.04, back + 2.9), Vector3(0.7, 1.05, 2.6))
-	_folk(a, h, Vector3(x1 - 0.65, 0.04, back + 2.9), PI / 2, "Idle", "clerk")
+	_folk(a, h, Vector3(x1 - 0.65, 0.04, back + 2.9), PI / 2, "Wipe", "clerk")
 	if r.randf() < 0.6: _folk(a, h, Vector3(-0.3 if n == 1 else x1 - 3.9, 0.04, z1 - 1.5), r.randf() * TAU, "Idle_Talking", "shopper")
 	_put(a, h, "display", Vector3(-1.6 - show / 2, 0.04, z1 - 0.75), Vector3(minf(show, 2.6), 0.5, 0.9))
 	_put(a, h, "display", Vector3(1.6 + show / 2, 0.04, z1 - 0.75), Vector3(minf(show, 2.6), 0.5, 0.9))
@@ -154,7 +168,7 @@ static func _diner(a: Arena, h: Dictionary) -> void:
 	_put(a, h, "fridge", Vector3(-x1 + 0.5, 0.04, back - 0.9), Vector3(0.8, 2.0, 0.9))
 	_folk(a, h, Vector3(0.0, 0.04, back - 0.75), PI, "Interact", "cook")
 	_put(a, h, "bar", Vector3(-0.7, 0.04, back + 1.75), Vector3(minf(w - 5.0, 5.6), 1.08, 0.65))
-	_folk(a, h, Vector3(-1.4, 0.04, back + 0.85), PI, "Idle_Talking", "waiter")
+	_folk(a, h, Vector3(-1.4, 0.04, back + 0.85), PI, "Wipe", "waiter")
 	for k in 4: h.bits.append(["stool", h.t * Transform3D(Basis.IDENTITY, Vector3(-2.6 + k * 1.15, 0.04, back + 2.45)), Vector3.ONE, 0])
 	# booths down both sides
 	for q in [-1, 1]:
@@ -217,7 +231,7 @@ static func _office(a: Arena, h: Dictionary) -> void:
 				if z < sz + 1.2 and x > sx - 1.6 or r.randf() < 0.12: continue
 				_put(a, h, "screen", Vector3(x, y, z), Vector3(2.0, 1.25, 0.08))
 				for q in [-1, 1]: _put(a, h, "desk", Vector3(x, y, z + q * 0.46), Vector3(1.7, 0.76, 0.72), 0.0 if q > 0 else PI)
-				if f == 1 and i == 0 and z > z1 - 2: _folk(a, h, Vector3(x + 0.1, y, z + 1.15), 0.0, "Sitting_Idle", "office")
+				if f == 1 and i == 0 and z > z1 - 2: _folk(a, h, Vector3(x + 0.1, y, z + 1.15), 0.0, "Type", "typist")
 		_put(a, h, "cabinet", Vector3(-x1 + 1.3, y, -z1 + 0.32), Vector3(1.8, 1.9, 0.5))
 		_loot(a, h, Vector3(-x1 + 1.6, y, -z1 + 1.9))
 		_loot(a, h, Vector3(x1 - 1.6, y, z1 - 1.5))
@@ -265,7 +279,8 @@ static func _atrium(a: Arena, h: Dictionary) -> void:
 		if f == 0:
 			_put(a, h, "fountain", Vector3(0, 0.04, 0), Vector3(2.0, 0.7, 2.0))
 			_put(a, h, "reception", Vector3(x1 - 2.2, 0.04, -z1 + 2.2), Vector3(2.6, 1.08, 0.7))
-			_folk(a, h, Vector3(x1 - 2.2, 0.04, -z1 + 1.35), PI, "Idle", "porter")
+			_folk(a, h, Vector3(x1 - 2.2, 0.04, -z1 + 1.35), PI, "Idle_Talking", "porter")
+			_folk(a, h, Vector3(-x1 + 2.6, 0.04, z1 - 3.0), 0.5, "Sweep", "cleaner")
 			_put(a, h, "sofa", Vector3(x1 - 0.6, 0.04, z1 - 2.4), Vector3(0.85, 0.8, 2.2))
 			_folk(a, h, Vector3(1.9, 0.04, z1 - 2.6), 2.2, "Idle_Talking", "shopper")
 			_folk(a, h, Vector3(2.7, 0.04, z1 - 3.3), 2.2 + PI + 0.5, "Idle_Talking", "office")
@@ -277,3 +292,83 @@ static func _atrium(a: Arena, h: Dictionary) -> void:
 		_put(a, h, "cabinet", Vector3(0.0, y, -z1 + 0.32), Vector3(1.8, 1.9, 0.5))
 		_loot(a, h, Vector3(vx + 1.0, y, z1 - 1.3))
 		_loot(a, h, Vector3(vx + 1.0, y, -z1 + 1.9))
+
+# A picture house: foyer, stalls either side of an aisle, a stage under the screen, and a balcony over the foyer
+static func _theatre(a: Arena, h: Dictionary) -> void:
+	var r := a.rng
+	var w: float = h.w
+	var d: float = h.d
+	var s := _sides(h)
+	var x1 := w / 2 - T
+	var z1 := d / 2 - T
+	var up := 3.25
+	_wall(a, h, s[0][0], s[0][1], HALL_H, [[-1.3, 1.3, 0.0, 2.7, "door"], [-3.7, -2.1, up + 1.0, up + 2.6, "open"], [2.1, 3.7, up + 1.0, up + 2.6, "glass"]], h.skin)
+	_wall(a, h, s[1][0], s[1][1], HALL_H, [[-x1 + 0.35, -x1 + 1.65, 0.0, 2.45, "door"]], h.skin) # stage door, on the building's right
+	_wall(a, h, s[2][0], s[2][1], HALL_H, [], h.skin)
+	_wall(a, h, s[3][0], s[3][1], HALL_H, [], h.skin)
+	var zi := z1 - 3.7 # wall between foyer and stalls
+	_wall(a, h, h.t * Transform3D(Basis.IDENTITY, Vector3(0, 0, zi)), w - T * 2, up - 0.22, [[-0.85, 0.85, 0.0, 2.3, "way"], [x1 - 2.0, x1 - 0.7, 0.0, 2.3, "way"]], 33, 0.14)
+	_slab(a, h, up, -x1, x1, zi - 0.07, z1)
+	_rail(a, h, up, Vector2(-x1 + 1.5, zi), Vector2(x1, zi))
+	_flight(a, h, Vector3(-x1 + 0.72, 0.03, zi - 4.7), Vector3(-x1 + 0.72, up, zi - 0.05), 1.3)
+	var stage := 2.4
+	_put(a, h, "stage", Vector3(-0.9, 0.04, -z1 + stage / 2), Vector3(x1 * 2 - 1.8, 0.85, stage))
+	h.bits.append(["cinema", h.t * Transform3D(Basis.IDENTITY, Vector3(-0.9, 1.7, -z1 + 0.06)), Vector3(minf(x1 * 2 - 3.0, 7.6), 0, 0), r.randi()])
+	var z := -z1 + stage + 1.75
+	while z < zi - 1.5:
+		for q in [[-x1 + 1.75, -0.8], [0.8, x1 - 1.0]]:
+			if q[1] - q[0] > 1.0: _put(a, h, "seats", Vector3((q[0] + q[1]) / 2, 0.04, z), Vector3(q[1] - q[0], 0.95, 0.55))
+		z += 1.45
+	_put(a, h, "counter", Vector3(-x1 + 1.3, 0.04, z1 - 1.8), Vector3(0.7, 1.05, 1.9))
+	_folk(a, h, Vector3(-x1 + 0.55, 0.04, z1 - 1.8), -PI / 2, "Idle", "clerk")
+	_put(a, h, "sofa", Vector3(x1 - 0.6, 0.04, z1 - 1.5), Vector3(0.85, 0.8, 1.7))
+	for q in [-1, 1]: _put(a, h, "seats", Vector3(q * 1.7 + 0.5, up, zi + 1.0), Vector3(2.4, 0.95, 0.55))
+	_loot(a, h, Vector3(-1.5, 0.89, -z1 + 1.2))
+	_loot(a, h, Vector3(0.0, up, z1 - 1.3))
+	_loot(a, h, Vector3(x1 - 1.6, 0.04, z1 - 2.9))
+
+# Three parking decks behind open sides, joined by ramps wide enough to run up side by side
+static func _garage(a: Arena, h: Dictionary) -> void:
+	var r := a.rng
+	var w: float = h.w
+	var d: float = h.d
+	var x1 := w / 2 - T
+	var z1 := d / 2 - T
+	var lane := 2.5
+	var run := minf(d - T * 2 - 3.6, 8.4) # leaves a landing at each end
+	for f in 3:
+		var y := f * DECK_H
+		var s := _sides(h)
+		for q in s: q[0] = (q[0] as Transform3D).translated(Vector3(0, y, 0))
+		for k in 4:
+			var long: float = s[k][1]
+			var holes: Array = []
+			var n := maxi(2, int(long / 3.4))
+			if f == 0 and k == 0: holes = [[-x1 + 0.5, x1 - lane - 0.5, 0.0, 2.6, "gate"]]
+			elif f == 0 and k == 1: holes = [[x1 - 1.9, x1 - 0.6, 0.0, 2.4, "door"]]
+			elif f > 0 or k == 2:
+				for i in n: holes.append([-long / 2 + 0.25 + i * (long - 0.5) / n + 0.2, -long / 2 + 0.25 + (i + 1) * (long - 0.5) / n - 0.2, 1.05, 2.45, "gap"])
+			_wall(a, h, s[k][0], long, DECK_H, holes, h.skin)
+		if f == 2: break
+		var side := 1.0 if f == 0 else -1.0
+		var mid := side * (x1 - lane / 2)
+		var edge := x1 - lane
+		_flight(a, h, Vector3(mid, y + 0.03, run / 2), Vector3(mid, y + DECK_H, -run / 2), lane - 0.05)
+		(h.bits[-1] as Array)[0] = "ramp"
+		_slab(a, h, y + DECK_H, minf(-side * x1, side * edge), maxf(-side * x1, side * edge), -z1, z1)
+		_slab(a, h, y + DECK_H, minf(side * x1, side * edge), maxf(side * x1, side * edge), run / 2, z1)
+		_slab(a, h, y + DECK_H, minf(side * x1, side * edge), maxf(side * x1, side * edge), -z1, -run / 2)
+		_rail(a, h, y + DECK_H, Vector2(side * edge, -run / 2 + 0.05), Vector2(side * edge, run / 2 - 0.05))
+		_rail(a, h, y + DECK_H, Vector2(minf(side * edge, side * x1), run / 2), Vector2(maxf(side * edge, side * x1), run / 2))
+	for f in 3:
+		var y := f * DECK_H + 0.04
+		_put(a, h, "column", Vector3(0.0, y, -z1 * 0.45), Vector3(0.42, DECK_H - 0.26, 0.42))
+		_put(a, h, "column", Vector3(0.0, y, z1 * 0.45), Vector3(0.42, DECK_H - 0.26, 0.42))
+		for x in 3: h.bits.append(["bay", h.t * Transform3D(Basis.IDENTITY, Vector3(-1.6 + x * 1.6, y + 0.02, -z1 + 2.3)), Vector3(0.10, 0.01, 4.2), 0])
+	_put(a, h, "booth_", Vector3(x1 - lane - 1.0, 0.04, z1 - 1.4), Vector3(1.1, 2.2, 1.3))
+	_put(a, h, "boxes", Vector3(1.2, DECK_H, -z1 + 0.9), Vector3(1.1, 1.0, 1.0))
+	a.rides.append([h.t * Transform3D(Basis(Vector3.UP, PI), Vector3(-x1 + 2.3, 0.04, -0.6)), [Cars.SEDAN, Cars.COUPE][r.randi() % 2], r.randi()])
+	_loot(a, h, Vector3(1.6, 0.04, 0.2))
+	_loot(a, h, Vector3(1.4, DECK_H, 1.0))
+	_loot(a, h, Vector3(-1.4, DECK_H * 2, -1.2))
+	_loot(a, h, Vector3(1.4, DECK_H * 2, z1 - 1.2))

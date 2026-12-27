@@ -51,12 +51,15 @@ static func build(a: Arena) -> void:
 	_lots(a)
 	_landmarks(a)
 	_highline(a)
+	a.rail = Rail.new()
+	a.rail.build(a)
 	_park(a)
 	_streets(a)
 	# keep the amount of loot sensible for 16 players
 	var gone := {}
+	var keep := minf(0.62, 390.0 / a.inside.size())
 	for q in a.inside:
-		if r.randf() > 0.62: gone[q[0]] = true
+		if r.randf() > keep: gone[q[0]] = true
 	a.inside = a.inside.filter(func(q): return not gone.has(q[0]))
 	var kept: Array[Vector3] = []
 	for s in a.loot_spots: if not gone.has(s): kept.append(s)
@@ -67,7 +70,12 @@ static func tower(a: Arena, x: float, z: float, w: float, d: float, y0: float, h
 	a.solids.append(Transform3D(Basis.from_scale(Vector3(w, h, d)), Vector3(x, Y + y0 + h / 2, z)))
 	if y0 < 2.0: a.block(x, z, w, d)
 
+const PLANS_A_BLOCK := 5
+const SHARE := {"store": 1.2, "hotel": 0.9, "office": 1.1, "bank": 0.7, "diner": 0.9, "club": 0.8, "museum": 0.5, "garage": 0.6, "arcade": 0.7, "theatre": 0.7, "firehouse": 0.5, "atrium": 0.7, "trattoria": 0.9, "noodles": 0.8, "grand": 0.7}
+const WEARS := {"bank": [30, 33], "firehouse": [31], "club": [38, 31, 32], "hotel": [36, 35, 37, 34], "museum": [30, 33], "arcade": [38, 35, 33], "trattoria": [31, 37, 34, 36], "noodles": [38, 32, 35], "grand": [30, 33, 37]} # the style of their walls, see client/fronts.gd
+
 static func _lots(a: Arena) -> void:
+	var tally := {}
 	var r := a.rng
 	var blocks := {}
 	for i in Midtown.LOTS.size():
@@ -80,7 +88,7 @@ static func _lots(a: Arena) -> void:
 		var ids: Array = blocks[key]
 		ids.sort_custom(func(p, q): return Midtown.LOTS[p][4] < Midtown.LOTS[q][4])
 		var open := 0
-		var extra := 0 # buildings with a plan of their own, see shared/places.gd: up to two more in every block
+		var extra := {} # buildings with a plan of their own, see shared/places.gd and venues.gd: several in every block, never two alike
 		for i in ids:
 			var l: Array = Midtown.LOTS[i]
 			var w: float = l[2] - l[0]
@@ -95,21 +103,29 @@ static func _lots(a: Arena) -> void:
 				open += 1
 				var hw := w - 3.0
 				var hd := d - 2.0
-				Buildings.house(a, Transform3D(Basis(Vector3.UP, PI if up else 0.0), Vector3(x, Y, z + (-1.0 if up else 1.0))), hw, hd, clampi(roundi(h / 3.3), 2, 3), 30 + (i * 7) % 4)
+				Buildings.house(a, Transform3D(Basis(Vector3.UP, PI if up else 0.0), Vector3(x, Y, z + (-1.0 if up else 1.0))), hw, hd, clampi(roundi(h / 3.3), 2, 4), 30 + (i * 7) % 9)
 				a.block(x, z, hw, hd)
 				continue
 			var old: bool = l[5] < 1950
-			if extra < 2 and w > 12.0 and d > 12.0 and (h >= 15.0 or i % 3 == 0):
-				var plans: Array = (["store", "diner"] if h < 15.0 else (["store", "office", "atrium", "diner"] if h > 24.0 else ["store", "atrium", "office"]))
-				var plan: String = plans[(i * 5 + extra * 2 + ids.size()) % plans.size()]
-				if Places.height_of(plan) < h + 4.0:
-					extra += 1
+			if extra.size() < PLANS_A_BLOCK and w > 12.0 and d > 12.0:
+				var plan := ""
+				var least := INF
+				for k in SHARE.size(): # the kind there is least of so far, for what it should be
+					var name_: String = SHARE.keys()[(k + i) % SHARE.size()]
+					var have: float = (tally.get(name_, 0) + 0.5) / SHARE[name_]
+					if have < least and not extra.has(name_) and Places.height_of(name_) < h + 1.5:
+						least = have
+						plan = name_
+				if plan != "":
+					extra[plan] = true
+					tally[plan] = tally.get(plan, 0) + 1
 					var hw := w - 2.6
 					var hd := d - 2.0
 					var tall := Places.height_of(plan)
 					var under: bool = h < tall + 6.0 # nothing left to build on top
-					var skin: int = [30, 32, 31, 30][(i * 3) % 4] if old or h < 19.0 else [30, 33][i % 2]
-					Places.build(a, plan, Transform3D(Basis(Vector3.UP, PI if up else 0.0), Vector3(x, Y, z + (-1.0 if up else 1.0))), hw, hd, skin, under, i)
+					var skin: int = [30, 32, 31, 35, 34, 36][(i * 5) % 6] if old or h < 19.0 else [38, 33, 30][i % 3]
+					if WEARS.has(plan): skin = WEARS[plan][tally[plan] % WEARS[plan].size()]
+					Places.build(a, plan, Transform3D(Basis(Vector3.UP, PI if up else 0.0), Vector3(x, Y, z + (-1.0 if up else 1.0))), hw, hd, skin, under, tally[plan] - 1)
 					a.block(x, z, hw, hd)
 					if not under:
 						var style: int = ([STONE, BRICK, BROWN][i % 3] if old else [GLASS, BRONZE, GLASS, GREEN, STEEL][i % 5])
@@ -188,6 +204,13 @@ static func _landmarks(a: Arena) -> void:
 		thing(a, "booth", Transform3D(Basis.IDENTITY, Vector3(100, Y, 51) + q), Vector3(2.6, 1.3, 1.2))
 		a.loot_spots.append(Vector3(100, Y, 51) + q + Vector3(0, 0, 1.6))
 	thing(a, "clock", Transform3D(Basis.IDENTITY, Vector3(100, Y, 51)), Vector3(1.6, 2.6, 1.6))
+	for q in [Vector3(-8.6, 0, 0.5), Vector3(8.6, 0, -3.5)]: thing(a, "stand", Transform3D(Basis(Vector3.UP, 0.0 if q.x > 0 else PI), Vector3(100, Y, 51) + q), Vector3(1.5, 2.4, 2.6)) # inside the terminal
+	for q in [Vector3(-2.6, 0, -8.2), Vector3(2.6, 0, -8.2), Vector3(-8.7, 0, 5.5), Vector3(8.7, 0, 4.5), Vector3(-2.8, 0, 3.6), Vector3(2.8, 0, 3.6)]: thing(a, "bench", Transform3D(Basis.IDENTITY, Vector3(100, Y, 51) + q), Vector3(0.6, 0.5, 1.9))
+	for q in [Vector3(-9.4, 0, -10.6), Vector3(9.4, 0, -10.6), Vector3(-9.4, 0, 10.6), Vector3(9.4, 0, 10.6)]: thing(a, "planter", Transform3D(Basis.IDENTITY, Vector3(100, Y, 51) + q), Vector3(0.9, 0.85, 0.9))
+	for q in [[-6.0, -6.3, 0.0, "Idle_Talking", "porter"], [6.0, -6.3, 0.0, "Idle", "clerk"], [6.0, 7.3, PI, "Wipe", "clerk"], [-1.8, 0.6, 2.0, "Idle", "commuter"], [2.2, -0.8, 4.0, "Idle_Talking", "commuter"], [3.0, -1.6, 0.9, "Idle_Talking", "shopper"], [-4.4, 6.6, 1.0, "Sweep", "cleaner"], [0.4, -4.6, 3.0, "Hold", "cleaner"], [-4.6, -1.4, 5.0, "Idle", "commuter"], [1.4, 8.4, 0.4, "Idle_Talking", "shopper"], [6.8, 1.2, 1.6, "Sweep", "cleaner"]]:
+		a.folk.append([Transform3D(Basis(Vector3.UP, q[2]), Vector3(100 + q[0], Y, 51 + q[1])), q[3], q[4], r.randi()])
+		a.rounds_.append([Vector3(100 + q[0], Y, 51 + q[1]), 0.26, 1.45])
+	for q in [[29.0, 92.0, 0.3, "Sweep", "cleaner"], [38.4, 90.4, 1.6, "Idle", "porter"], [34.6, 95.4, 2.5, "Idle", "commuter"], [70.0, -28.0, PI / 2, "Sweep", "cleaner"], [62.0, -26.6, 1.2, "Idle", "shopper"]]: a.folk.append([Transform3D(Basis(Vector3.UP, q[2]), Vector3(q[0], Y, q[1])), q[3], q[4], r.randi()]) # library and cathedral
 	tower(a, 104, 22, 28, 10, 9, 74, GRID)
 	for s in [-1, 1]: tower(a, 104 + s * 10.5, 22, 7, 9.4, 0, 9, BRONZE, false)
 	# glass spire beside the terminal
@@ -355,8 +378,9 @@ static func _streets(a: Arena) -> void:
 			x += 6.2
 	for z in range(-76, 190, 7): if corner.call(float(z), STREETS) > 9.0 and r.randf() < 0.4: spots.append([Vector3(broadway(z) + (3.0 if z % 2 else -3.0), Y, z), atan2(-(broadway(z - 1.0) - broadway(z)), 1.0) + (PI if z % 2 else 0.0)])
 	for q in spots:
+		if absf(q[0].x - Rail.LINES[1].x) < 6.0 and a.legs.any(func(z): return absf(z - q[0].z) < 2.6 if r.randf() < 0.5 else false): continue
 		if not _clear(a, q[0], 2.0) or a.rides.size() >= 86: continue
-		var bus := r.randf() < 0.07
+		var bus := r.randf() < 0.07 and absf(q[0].x - Rail.LINES[1].x) > 8.0
 		var t := Transform3D(Basis(Vector3.UP, q[1] + r.randf_range(-0.04, 0.04)), q[0])
 		var tint := r.randi()
 		a.rides.append([t, Cars.BUS if bus else [0, 0, 0, 0, 0, 0, 2, 2, 3, 4][posmod(tint, 10)], tint])
@@ -379,13 +403,27 @@ static func _streets(a: Arena) -> void:
 		n += 1
 		var t := Transform3D(Basis(Vector3.UP, q[1]), p)
 		var roll := r.randf()
-		if roll < 0.50: tree(a, p, r.randf_range(5.5, 8.0), 1 if n % 7 == 0 else 0)
-		elif roll < 0.60: thing(a, "planter", t, Vector3(0.9, 0.85, 2.4))
-		elif roll < 0.66: thing(a, "stand", t, Vector3(1.5, 2.4, 2.6))
-		elif roll < 0.71: thing(a, "cart", t, Vector3(0.9, 1.2, 1.9))
-		elif roll < 0.76: thing(a, "subway", t, Vector3(1.4, 1.1, 3.4))
-		elif roll < 0.82: thing(a, "bench", t, Vector3(0.6, 0.5, 1.9))
-		elif roll < 0.85: a.loot_spots.append(p)
+		if absf(p.x - Rail.LINES[1].x) < 7.0 and p.z > Rail.STOPS[0] - 21.0 and p.z < Rail.STOPS[3] + 19.0: # under the elevated line
+			if roll < 0.44 or a.legs.any(func(z): return absf(z - p.z) < 1.9): continue
+		if absf(p.x - Rail.LINES[0].x) < 8.0 and Rail.STOPS.any(func(z): return absf(absf(p.z - z) - Rail.HALL - 6.8) < 5.6): continue # stairs to the trains
+		if roll < 0.44: tree(a, p, r.randf_range(5.5, 8.0), 1 if n % 7 == 0 else 0)
+		elif roll < 0.53: thing(a, "planter", t, Vector3(0.9, 0.85, 2.4))
+		elif roll < 0.59:
+			thing(a, "stand", t, Vector3(1.5, 2.4, 2.6))
+			if r.randf() < 0.8: a.folk.append([t * Transform3D(Basis(Vector3.UP, PI / 2), Vector3(-1.05, 0, r.randf_range(-0.8, 0.8))), "Idle_Talking", "clerk", r.randi()])
+		elif roll < 0.65:
+			thing(a, "cart", t, Vector3(0.9, 1.2, 1.9))
+			a.folk.append([t * Transform3D(Basis(Vector3.UP, -PI / 2), Vector3(0.78, 0, 0.2)), "Wipe", "cook", r.randi()])
+		elif roll < 0.69: thing(a, "planter", t, Vector3(0.9, 0.85, 2.4))
+		elif roll < 0.75: thing(a, "bench", t, Vector3(0.6, 0.5, 1.9))
+		elif roll < 0.78: a.loot_spots.append(p)
+		elif roll < 0.86: a.folk.append([Transform3D(Basis(Vector3.UP, r.randf() * TAU), p), "Sweep", "cleaner", r.randi()])
+		elif roll < 0.885: a.folk.append([Transform3D(Basis(Vector3.UP, r.randf() * TAU), p), "Hold", "cleaner", r.randi()])
+		elif roll < 0.99: a.folk.append([Transform3D(Basis(Vector3.UP, r.randf() * TAU), p), "Idle_Talking" if r.randf() < 0.5 else "Idle", "shopper" if r.randf() < 0.5 else "commuter", r.randi()])
+	for x in [AVENUES[0], AVENUES[1], AVENUES[2], AVENUES[4]]: # people with deliveries, up and down close to the house fronts
+		for k in range(1, STREETS.size() - 1):
+			for s in [-1, 1]: if r.randf() < 0.45 and not (k == 4 and x == AVENUES[4]) and not PARK.has_point(Vector2(x + s * 6.3, STREETS[k] + 20)):
+				a.folk.append([Transform3D(Basis(Vector3.UP, PI), Vector3(x + s * 6.3, Y, STREETS[k] + 9.0)), "Push", "cleaner", r.randi(), 20.0])
 	for i in AVENUES.size(): # lamps and street signs on the corners
 		for k in STREETS.size():
 			for s in [[-1, -1], [1, 1]]:

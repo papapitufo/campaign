@@ -6,6 +6,7 @@ uniform sampler2D screen_tex : hint_screen_texture, filter_linear_mipmap;
 uniform sampler2D noise_tex : repeat_enable, filter_linear_mipmap;
 uniform vec3 shallow : source_color = vec3(0.20, 0.42, 0.40);
 uniform vec3 deep : source_color = vec3(0.02, 0.09, 0.12);
+uniform vec4 dug = vec4(0.0); // x0, z0, x1, z1: dry rooms below the waterline
 varying vec3 wp;
 vec3 wave(vec2 p, vec2 d, float len, float amp, float spd) {
 	float k = TAU / len;
@@ -23,6 +24,7 @@ void vertex() {
 	wp.y += waves(wp.xz).y;
 }
 void fragment() {
+	if (wp.x > dug.x && wp.z > dug.y && wp.x < dug.z && wp.z < dug.w) discard;
 	vec3 w = waves(wp.xz);
 	vec2 r1 = texture(noise_tex, wp.xz / 7.0 + TIME * vec2(0.012, 0.020)).rg - 0.5;
 	vec2 r2 = texture(noise_tex, wp.xz / 3.1 - TIME * vec2(0.021, 0.010)).rg - 0.5;

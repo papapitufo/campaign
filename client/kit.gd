@@ -59,7 +59,10 @@ static func block(size: Vector3, r: float) -> ArrayMesh:
 	return solids[key]
 
 static func tube(r0: float, r1: float, h: float, seg := 18) -> CylinderMesh:
+	var k := "t%.4f %.4f %.4f %d" % [r0, r1, h, seg] # one mesh for all of a size, so they can be drawn together
+	if solids.has(k): return solids[k]
 	var c := CylinderMesh.new()
+	solids[k] = c
 	c.top_radius = r0
 	c.bottom_radius = r1
 	c.height = h
@@ -68,7 +71,10 @@ static func tube(r0: float, r1: float, h: float, seg := 18) -> CylinderMesh:
 	return c
 
 static func hoop(inner: float, outer: float) -> TorusMesh:
+	var k := "h%.4f %.4f" % [inner, outer]
+	if solids.has(k): return solids[k]
 	var t := TorusMesh.new()
+	solids[k] = t
 	t.inner_radius = inner
 	t.outer_radius = outer
 	t.rings = 24

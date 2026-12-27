@@ -62,6 +62,22 @@ func _ready() -> void:
 	g.pawn.position = at; g.pawn.velocity = Vector3.ZERO; g.prev_pos = at; g.pending.clear(); g.trace.clear()
 	g.yaw = 0.0; g.pitch = -0.01; g.now = 10.0
 	await wait(1.2); await still("hip")
+	if OS.get_cmdline_user_args().has("arsenal"): # every gun in the hands, and the end-of-match card
+		var eye := Camera3D.new(); add_child(eye); eye.fov = 34
+		for q in Rules.GUNS.size():
+			gun = q; g.fired.clear(); g.yaw = 0.0; g.pitch = 0.0; await wait(0.7)
+			eye.look_at_from_position(at + Vector3(2.7, 1.55, -0.9), at + Vector3(0, 1.22, -0.45)); eye.make_current(); await wait(0.15); await still("hold%02d" % q)
+			g.fired.clear(); Engine.time_scale = 0.05; trigger(true); await wait(0.3); await still("fire%02d" % q); trigger(false); Engine.time_scale = 1.0
+		g.cam.make_current(); g.hud.say("Pocket wins", 9); g.hud.report = [3, 16, 4, 512, 61, 22, 187.0]; await wait(0.3); await still("report")
+		get_tree().quit(); return
+	if OS.get_cmdline_user_args().has("kick"): # the player's own view through a shot
+		for q in [1, 2, 4, 6]:
+			gun = q; g.fired.clear(); g.yaw = 0.0; g.pitch = -0.02; await wait(0.8); var p0 := g.pitch; var top := 0.0
+			trigger(true); Engine.time_scale = 0.1
+			for k in 5:
+				await wait(0.04 if k == 0 else 0.35); await still("kick%d_%d" % [q, k]); top = maxf(top, g.pitch - p0)
+			trigger(false); Engine.time_scale = 1.0; await wait(1.2); print("KICK %s view jumps %.1f deg, rests %.1f deg higher after %d shots" % [Rules.GUNS[q].name, rad_to_deg(top), rad_to_deg(g.pitch - p0), g.stats.shots]); g.stats.shots = 0
+		get_tree().quit(); return
 	# throw held ready, then thrown: does it land where the circle was?
 	for q in [[JOY_BUTTON_RIGHT_SHOULDER, "frag", 0.10, 0], [JOY_BUTTON_LEFT_SHOULDER, "smoke", -0.15, 0], [JOY_BUTTON_RIGHT_SHOULDER, "skipper", 0.05, 2], [JOY_BUTTON_RIGHT_SHOULDER, "kettle", 0.2, 3]]:
 		bomb = q[3]

@@ -20,8 +20,8 @@ static func build(s: Scenery, q: int) -> void:
 	var light := Kit.glow(Color(1.0, 0.93, 0.82), 2.4)
 	var warm := Kit.glow(Color(1.0, 0.76, 0.46), 2.6)
 	var screen := Kit.glow(Color(0.42, 0.66, 0.95), 1.0)
-	var plank := s.mat("granite_tile", Color(1.5, 1.15, 0.85), 1.6)
-	var tiles := s.mat("granite_tile", Color(1.7, 1.68, 1.62), 2.2)
+	var floors := [Homes.ground(0, Color(0.55, 0.38, 0.24)), Homes.ground(2, Color(0.30, 0.055, 0.05), Color(0.10, 0.10, 0.11)), Homes.ground(1, Color(0.50, 0.32, 0.18)), Homes.ground(2, Color(0.15, 0.16, 0.17)), Homes.ground(3, Color(0.10, 0.22, 0.26)), Homes.ground(2, Color(0.46, 0.42, 0.36))]
+	var under := s.mat("granite_tile", Color(0.95, 0.95, 0.95), 4.0)
 	var pole := Kit.tube(1.0, 1.0, 1.0, 14)
 	var goods: Array = []
 	for k in 14: goods.append(Color.from_hsv(k / 14.0, 0.62, 0.80))
@@ -36,17 +36,21 @@ static func build(s: Scenery, q: int) -> void:
 		var hue: Color = (TRIMS.get(shop, Color(0.10, 0.14, 0.13)) as Color).linear_to_srgb()
 		r.seed = h.brand * 7 + 3
 		var plaster: Color = [Color(0.93, 0.91, 0.87), Color(0.86, 0.90, 0.88), Color(0.95, 0.89, 0.78), Color(0.88, 0.88, 0.92)][h.brand % 4]
+		if h.plan == "garage": plaster = Color(0.62, 0.62, 0.60)
+		if h.plan == "theatre":
+			plaster = [Color(0.52, 0.16, 0.15), Color(0.16, 0.26, 0.32), Color(0.42, 0.30, 0.16)][h.brand % 3]
+			hue = Color(0.62, 0.10, 0.09)
+		var mine := VenuesLook.tones(h)
+		if not mine.is_empty():
+			hue = mine[0]
+			plaster = mine[1]
 		for f in (h.floors if h.plan in ["office", "atrium"] else 1): # ceilings
-			if h.plan == "atrium" and f < 2: continue
+			if h.plan == "atrium" and f < 2 or h.plan == "garage": continue
 			var y: float = (f + 1) * Places.H if h.plan in ["office", "atrium"] else h.tall
-			if h.plan != "office" or f == 2: s.dab(Color(0.94, 0.94, 0.92), t * Vector3(0, y - 0.235, 0), Vector3(w - 0.5, 0.012, d - 0.5), b)
-		s.slab(plank if h.plan in ["store", "office"] and h.brand % 3 else tiles, t * Vector3(0, 0.055, 0), Vector3(w - 0.5, 0.03, d - 0.5), b)
-		# outside: corners, a course over the ground floor, the sign
+			if h.plan != "office" or f == 2: s.dab(Color(0.94, 0.94, 0.92) if h.plan not in ["club", "arcade"] else Color(0.06, 0.055, 0.075), t * Vector3(0, y - 0.235, 0), Vector3(w - 0.5, 0.012, d - 0.5), b)
+		s.slab(under if h.plan == "garage" else (VenuesLook.ground(h, false) if not mine.is_empty() else (floors[h.brand % floors.size()] if h.plan != "theatre" else floors[1])), t * Vector3(0, 0.055, 0), Vector3(w - 0.5, 0.03, d - 0.5), b)
+		# outside: Fronts has done the walls; here the sign
 		var stone := s.mat("sandstone_blocks_08", Color(0.98, 1.06, 1.19), 3.6)
-		for x in [-1, 1]:
-			s.slab(stone, t * Vector3(x * (w / 2 - 0.12), h.tall / 2, d / 2 + 0.03), Vector3(0.5, h.tall, 0.16), b)
-			for y in range(1, h.floors) if h.plan in ["office", "atrium"] else [h.tall / Places.H - 0.05]: s.slab(stone, t * Vector3(0, y * Places.H - 0.05, x * (d / 2 + 0.05)), Vector3(w + 0.1, 0.26, 0.20), b)
-		if h.roof: s.slab(stone, t * Vector3(0, h.tall + 0.92, d / 2 - 0.05), Vector3(w + 0.3, 0.16, 0.5), b)
 		if h.plan in ["store", "diner"]:
 			var high := 3.50 if h.plan == "store" else 3.08
 			var wide := minf(w - 1.4, 7.2 if h.plan == "store" else 4.6)
@@ -63,13 +67,37 @@ static func build(s: Scenery, q: int) -> void:
 				var o := t * Transform3D(Basis(Vector3.UP, PI / 2), Vector3(w / 2 - 0.35, 3.1, d / 2 + 0.95))
 				s.dab(bar, o.origin, Vector3(1.6, 0.26, 0.06), o.basis)
 				for f in [0.0, PI]: _board(s, o * Transform3D(Basis(Vector3.UP, f), Vector3.ZERO) * Transform3D(Basis.IDENTITY, Vector3(0, 0, 0.035)), shop, h.brand % 2, 1.6)
-		else:
-			s.dab(bar, t * Vector3(0, 2.98, d / 2 + 0.75), Vector3(3.6, 0.14, 1.5), b)
-			s.slab(warm, t * Vector3(0, 2.90, d / 2 + 0.75), Vector3(2.8, 0.03, 0.9), b)
-			s._sign(t * Transform3D(Basis.IDENTITY, Vector3(0, 3.26, d / 2 + 1.46)), ["ONE MERIDIAN", "THE GALLERIES", "BOLT TOWER", "HOTEL ZERO", "GEAR & CO", "TOCK HOUSE"][h.brand % 6], Color(0.05, 0.045, 0.04), 0.0048)
+		elif h.plan == "theatre": # marquee: a lit box with the programme on it, bulbs along the edge, a tall blade sign
+			s.dab(hue, t * Vector3(0, 3.35, d / 2 + 0.95), Vector3(6.4, 0.95, 1.9), b)
+			s.dab(Color(0.93, 0.78, 0.45), t * Vector3(0, 3.86, d / 2 + 0.95), Vector3(6.6, 0.09, 2.1), b)
+			s.dab(Color(0.93, 0.78, 0.45), t * Vector3(0, 2.86, d / 2 + 0.95), Vector3(6.6, 0.07, 2.1), b)
+			s.slab(Kit.glow(Color(1.0, 0.95, 0.84), 1.15), t * Vector3(0, 3.36, d / 2 + 1.91), Vector3(5.8, 0.66, 0.02), b)
+			var film: String = ["ATTACK OF THE 50 FT HUMAN", "GONE WITH THE WIRING", "SOME LIKE IT CHARGED", "THE GOOD, THE BAD & THE RUSTY"][h.brand % 4]
+			s._sign(t * Transform3D(Basis.IDENTITY, Vector3(0, 3.47, d / 2 + 1.93)), film, Color(0.03, 0.03, 0.03), 0.0040)
+			s._sign(t * Transform3D(Basis.IDENTITY, Vector3(0, 3.20, d / 2 + 1.93)), "TONIGHT 8.30   ALL ROBOTS HALF PRICE", Color(0.30, 0.02, 0.02), 0.0022)
+			for k in 22: s.slab(warm, t * Vector3(-3.15 + k * 0.30, 2.80, d / 2 + 1.86), Vector3(0.07, 0.06, 0.07), b)
+			for k in 12: s.slab(warm, t * Vector3(-2.75 + (k % 6) * 1.1, 2.81, d / 2 + 0.5 + (k / 6) * 0.7), Vector3(0.12, 0.03, 0.12), b)
+			var long := 3.3
+			var blade := t * Transform3D(Basis(Vector3.UP, PI / 2), Vector3(w / 2 - 0.8, 4.1 + long / 2, d / 2 + 0.65))
+			s.dab(hue, blade.origin, Vector3(0.95, long, 0.22), blade.basis)
+			for e in [0.0, PI]: s._sign(blade * Transform3D(Basis(Vector3.UP, e), Vector3.ZERO) * Transform3D(Basis.IDENTITY, Vector3(0, 0, 0.12)), ["RITZY", "ORBIT", "PALACE", "REX"][h.brand % 4], Color(1.0, 0.72, 0.30), 0.0062, true)
+			for x in [-1, 1]: # posters
+				s.dab(Color(0.93, 0.78, 0.45), t * Vector3(x * 2.6, 1.45, d / 2 + 0.03), Vector3(1.1, 1.6, 0.06), b)
+				Homes._picture(s, r, t * Transform3D(Basis.IDENTITY, Vector3(x * 2.6, 1.45, d / 2 + 0.05)), "gallery")
+		elif h.plan == "garage":
+			s.dab(Color(0.10, 0.22, 0.55), t * Vector3(-w * 0.12, 2.98, d / 2 + 0.10), Vector3(w * 0.55, 0.58, 0.16), b)
+			s._sign(t * Transform3D(Basis.IDENTITY, Vector3(-w * 0.12, 2.98, d / 2 + 0.19)), "PARKING   24 H", Color(0.9, 0.9, 0.9), 0.0058)
+			var p := t * Transform3D(Basis(Vector3.UP, PI / 2), Vector3(w / 2 - 0.6, 4.6, d / 2 + 0.75))
+			s.dab(Color(0.10, 0.22, 0.55), p.origin, Vector3(1.2, 1.2, 0.14), p.basis)
+			for e in [0.0, PI]: s._sign(p * Transform3D(Basis(Vector3.UP, e), Vector3.ZERO) * Transform3D(Basis.IDENTITY, Vector3(0, 0, 0.08)), "P", Color(0.95, 0.95, 0.95), 0.0165)
+			for k in 10: s.dab(Color(0.92, 0.72, 0.10) if k % 2 else Color(0.10, 0.10, 0.10), t * Vector3(-w / 2 + 0.9 + k * (w - 3.9) / 10 + (w - 3.9) / 20, 2.62, d / 2 + 0.06), Vector3((w - 3.9) / 10, 0.16, 0.12), b)
+			s.dab(Color(0.92, 0.72, 0.10), t * Vector3(w / 2 - 3.2, 0.5, d / 2 + 0.55), Vector3(0.22, 1.0, 0.3), b) # barrier, raised
+			for k in 6: s.dab(Color(0.85, 0.15, 0.10) if k % 2 else Color(0.92, 0.92, 0.90), t * Vector3(w / 2 - 3.2, 1.1 + k * 0.42, d / 2 + 0.62), Vector3(0.09, 0.42, 0.05), b)
+		else: VenuesLook.outside(s, h, r, stone)
+		if not mine.is_empty(): VenuesLook.inside(s, h, r, q)
 		# inside: lights along every ceiling
-		for f in h.floors if h.plan != "store" else 1:
-			var y: float = (f + 1) * Places.H - 0.26 if h.plan in ["office", "atrium"] else h.tall - 0.26
+		for f in (h.floors if h.plan not in ["store", "theatre"] else 1) if not Venues.TALL.has(h.plan) else 0:
+			var y: float = (f + 1) * Places.H - 0.26 if h.plan in ["office", "atrium"] else ((f + 1) * Places.DECK_H - 0.26 if h.plan == "garage" else h.tall - 0.26)
 			for z in [-0.28, 0.05, 0.34]:
 				if h.plan == "diner":
 					for x in [-0.28, 0.0, 0.28]:
@@ -84,14 +112,28 @@ static func build(s: Scenery, q: int) -> void:
 			if e[0] == "lining": # clean plaster on the inside of every wall
 				var size: Vector3 = e[2]
 				s.dab(plaster, o * Vector3(0, 0, -size.z / 2 - 0.008), Vector3(size.x, size.y, 0.012), ob)
+				if h.plan in ["hotel", "club", "atrium", "grand", "trattoria"] and size.y > 0.6: # the lower part panelled, a rail along the top of it
+					var foot := o.origin.y - size.y / 2
+					var storey := fposmod(foot - t.origin.y + 0.05, Places.H) - 0.05
+					if storey < 0.1:
+						var up := minf(size.y, 0.95)
+						for face in [-1.0] if size.z > 0.2 else [-1.0, 1.0]:
+							s.dab(hue.lerp(plaster, 0.25), o * Vector3(0, -size.y / 2 + up / 2, face * (size.z / 2 + 0.018)), Vector3(size.x, up, 0.014), ob)
+							if up > 0.94: s.dab(wood, o * Vector3(0, -size.y / 2 + up, face * (size.z / 2 + 0.026)), Vector3(size.x, 0.06, 0.03), ob)
 				if size.z < 0.2: s.dab(plaster, o * Vector3(0, 0, size.z / 2 + 0.008), Vector3(size.x, size.y, 0.012), ob) # an inner wall has two insides
 				s.dab(wood if h.plan != "store" else hue, o * Vector3(0, -size.y / 2 + 0.13, -size.z / 2 - 0.02), Vector3(size.x, 0.12, 0.02), ob) if o.origin.y - size.y / 2 - t.origin.y < 0.1 else null
+				continue
+			if e[0] == "deck": # what lies on the floors upstairs, and the ceiling below
+				var size: Vector3 = e[2]
+				if h.plan != "garage": s.slab(VenuesLook.ground(h, true) if not mine.is_empty() else floors[(h.brand + 3) % floors.size()], o * Vector3(0, 0.002, 0), Vector3(size.x, 0.012, size.z), ob)
+				if Venues.TALL.has(h.plan): s.dab(Color(0.94, 0.93, 0.90) if h.plan not in ["club"] else Color(0.10, 0.09, 0.12), o * Vector3(0, -0.227, 0), Vector3(size.x, 0.012, size.z), ob)
 				continue
 			if e[0] == "hole":
 				var wide: float = e[2]
 				var lo: float = e[3]
 				var hi: float = e[4]
-				if e[5] == "way": # inner doorway: a plain frame
+				if e[5] in ["gap", "gate"]: continue
+				if e[5] in ["way", "vault", "room"]: # inner doorway: a plain frame
 					for x in [-1, 1]: s.dab(wood, o * Vector3(x * wide / 2, (lo + hi) / 2, 0), Vector3(0.09, hi - lo + 0.09, e[6] + 0.05), ob)
 					s.dab(wood, o * Vector3(0, hi, 0), Vector3(wide + 0.09, 0.09, e[6] + 0.05), ob)
 					continue
@@ -106,6 +148,7 @@ static func build(s: Scenery, q: int) -> void:
 				continue
 			var z: Vector3 = e[2]
 			r.seed = e[3]
+			if VenuesLook.piece(s, h, e[0], o, z, e[3], r, glass): continue
 			match e[0]:
 				"rail":
 					s.dab(steel, o * Vector3(0, 0.98, 0), Vector3(maxf(z.x, 0.06), 0.05, maxf(z.z, 0.06)), ob)
@@ -118,6 +161,38 @@ static func build(s: Scenery, q: int) -> void:
 					for k in n: s.dab(pale, o * Vector3(0, (k + 0.62) * z.y / n, -(k + 0.5) * z.z / n), Vector3(z.x, 0.07, z.z / n + 0.05), ob)
 					var tilt := Basis(Vector3.RIGHT, atan2(z.y, z.z))
 					for x in [-1, 1]: s.dab(bar, o * Vector3(x * z.x / 2, z.y / 2 - 0.02, -z.z / 2), Vector3(0.05, 0.26, Vector2(z.y, z.z).length()), ob * tilt)
+				"ramp":
+					var tilt := Basis(Vector3.RIGHT, atan2(z.y, z.z))
+					s.slab(under, o * Vector3(0, z.y / 2 - 0.09, -z.z / 2), Vector3(z.x, 0.20, Vector2(z.y, z.z).length()), ob * tilt)
+					for x in [-1, 1]: s.dab(Color(0.92, 0.72, 0.10), o * Vector3(x * (z.x / 2 - 0.10), z.y / 2 + 0.015, -z.z / 2), Vector3(0.10, 0.02, Vector2(z.y, z.z).length() - 0.2), ob * tilt)
+				"column":
+					s.dab(Color(0.70, 0.70, 0.68), o * Vector3(0, z.y / 2, 0), z, ob)
+					for k in 5: s.dab(Color(0.92, 0.72, 0.10) if k % 2 == 0 else dark, o * Vector3(0, 0.12 + k * 0.22, 0), Vector3(z.x + 0.02, 0.22, z.z + 0.02), ob)
+				"bay": s.dab(Color(0.92, 0.91, 0.88), o.origin, z, ob)
+				"booth_":
+					s.dab(Color(0.10, 0.22, 0.55), o * Vector3(0, 0.5, 0), Vector3(z.x, 1.0, z.z), ob)
+					s.dab(Color(0.10, 0.22, 0.55), o * Vector3(0, z.y - 0.08, 0), Vector3(z.x + 0.16, 0.16, z.z + 0.16), ob)
+					s.put(glass, o * Transform3D(Basis.from_scale(Vector3(z.x - 0.04, z.y - 1.16, z.z - 0.04)), Vector3(0, 1.0 + (z.y - 1.16) / 2, 0)))
+				"stage":
+					s.slab(floors[0], o * Vector3(0, z.y - 0.02, 0), Vector3(z.x, 0.05, z.z), ob)
+					s.dab(Color(0.24, 0.05, 0.05), o * Vector3(0, z.y / 2 - 0.03, 0), Vector3(z.x - 0.02, z.y - 0.05, z.z - 0.02), ob)
+					for k in int(z.x / 0.9): s.slab(warm, o * Vector3(-z.x / 2 + 0.45 + k * 0.9, z.y + 0.03, z.z / 2 - 0.10), Vector3(0.12, 0.05, 0.05), ob)
+				"seats": # a row of tip-up seats, looking at the screen (-Z)
+					var n := maxi(1, int(z.x / 0.56))
+					for k in n:
+						var x := -z.x / 2 + (k + 0.5) * z.x / n
+						s.daub(hue, o * Transform3D(Basis.IDENTITY, Vector3(x, 0.62, z.z / 2 - 0.10)), Kit.block(Vector3(0.46, 0.66, 0.13), 0.05))
+						s.daub(hue.darkened(0.1), o * Transform3D(Basis.IDENTITY, Vector3(x, 0.42, -0.02)), Kit.block(Vector3(0.44, 0.12, 0.42), 0.04))
+					for k in n + 1: s.dab(dark, o * Vector3(-z.x / 2 + k * z.x / n, 0.33, 0.0), Vector3(0.05, 0.62, z.z - 0.08), ob)
+				"cinema": # the screen between its curtains
+					var tall := z.x * 0.46
+					s.dab(dark, o * Vector3(0, tall / 2, 0.01), Vector3(z.x + 0.3, tall + 0.3, 0.05), ob)
+					s.slab(Kit.glow([Color(0.62, 0.70, 0.80), Color(0.82, 0.70, 0.52), Color(0.55, 0.62, 0.60)][e[3] % 3], 0.9), o * Vector3(0, tall / 2, 0.045), Vector3(z.x, tall, 0.02), ob)
+					s.dab(Color(0.13, 0.14, 0.16), o * Vector3(0, tall * 0.16, 0.06), Vector3(z.x, tall * 0.32, 0.01), ob) # a skyline and a hero looking at it
+					for k in 9: s.dab(Color(0.16, 0.18, 0.21), o * Vector3((k - 4) * z.x / 9.5, tall * (0.36 + 0.10 * ((k * 7) % 4)) / 1.3, 0.062), Vector3(z.x / 13, tall * (0.25 + 0.12 * ((k * 7) % 4)), 0.01), ob)
+					s.dab(Color(0.05, 0.05, 0.06), o * Vector3(z.x * 0.22, tall * 0.30, 0.07), Vector3(z.x * 0.09, tall * 0.52, 0.01), ob)
+					s.dab(Color(0.05, 0.05, 0.06), o * Vector3(z.x * 0.22, tall * 0.63, 0.07), Vector3(z.x * 0.055, tall * 0.14, 0.01), ob)
+					for x in [-1, 1]: for k in 6: s.dab(hue.darkened(0.18 * (k % 2)), o * Vector3(x * (z.x / 2 + 0.08 + k * 0.15), tall / 2 + 0.1, 0.16 + 0.05 * (k % 2)), Vector3(0.16, tall + 0.9, 0.09), ob)
 				"gondola": # shop shelves, goods on both sides
 					s.dab(white, o * Vector3(0, z.y / 2, 0), Vector3(0.05, z.y, z.z), ob)
 					for y in 4: s.dab(white, o * Vector3(0, 0.12 + y * 0.42, 0), Vector3(z.x, 0.035, z.z), ob)

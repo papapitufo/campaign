@@ -28,12 +28,12 @@ func _run() -> void:
 				var from := t * Vector3(0.1, -1.6, 0.9 * q[1])
 				put(from)
 				if not p._fits(Pawn.tall, p.position + Vector3(0, 0.1, 0)): continue # furniture or a neighbour stands here
-				if q[1] > 0 and absf((t.affine_inverse() * p.position).y + 1.72) > 0.7: continue # no ground outside: an upper floor
+				if q[1] > 0 and not p.grounded or q[1] > 0 and absf((t.affine_inverse() * p.position).y + 1.72) > 0.7: continue # no ground outside: an upper floor
 				var way: Vector3 = -t.basis.z * q[1]
 				tally[q[0]][1] += 1
 				for i in 110: tick(way, Rules.JUMP if i % 30 < 20 else 0)
 				if (t.affine_inverse() * p.position).z * q[1] < -0.3: tally[q[0]][0] += 1
-				elif tally[q[0]][1] - tally[q[0]][0] < 5: print("MISS %s seed %d ends %s" % [q[0], sd, t.affine_inverse() * p.position])
+				elif tally[q[0]][1] - tally[q[0]][0] < 5: print("MISS %s seed %d ends %s, began %s, window at %s" % [q[0], sd, t.affine_inverse() * p.position, t.affine_inverse() * from, t.origin])
 				for i in 60: tick(Vector3.ZERO, 0)
 				if not p._fits(Pawn.low_, p.position + Vector3(0, 0.2, 0)):
 					stuck += 1; if stuck < 6: print("INSIDE %s seed %d %s" % [q[0], sd, t.affine_inverse() * p.position])

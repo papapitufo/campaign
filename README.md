@@ -15,7 +15,7 @@ An original online battle royale: 16 robots, two maps, and the Front, a wall of 
 | Climb, vault, go through a window | A facing it (hold A in a jump to grab higher edges) | Space |
 | Ladder | Push towards it to climb, away to go down, B slides, A lets go | same with W / S, C, Space |
 | Slide | B while sprinting | C while sprinting |
-| Reopen the sails | A while falling from high up | Space |
+| Reopen the parachute | A while falling from high up | Space |
 | Pick up gun, get in a car, or reload | X | E, E, R |
 | Weapons: back to the last one | Tap Y | Q |
 | Weapons: choose one of six | Hold Y, point with the right stick, let go (X drops it) | Hold Tab and point, or 1 to 6 |
@@ -40,15 +40,25 @@ Ammunition, repair cells, armour, canisters and attachments are picked up by wal
 
 **How it moves:** every robot has the same speeds and quick response (`GAIT` in `shared/rules.gd`). *Movement* in the menu, or M while playing, only changes how weighty the body looks: *Balanced* (default), *Heavy* or *Light*. The planted feet and the body dipping onto each step are in `client/stride.gd`. Film them side by side: `Godot --path . res://tests/runlap.tscn -- shots=<dir>`.
 
+**Falls and climbs:** what the ground suffers and how long the knees take to recover both follow the height of the fall (`Pawn.fell`, `Shots.crater`): dust under a storey, cracks from about 4 m, a wide hole from a tower. Climbing has weight: gather, jump for the edge, hang, heave, get a foot up. Film it: `Godot --path . res://tests/moves.tscn -- shots=<dir> film=1`.
+
+**Buildings of Meridian:** `shared/buildings.gd` (small houses: a shop below, flats above, `_rooms`) and `shared/places.gd` (store, diner, office, atrium, cinema, garage) decide what is solid. `client/fronts.gd` dresses the outsides in nine styles by skin number, `client/homes.gd` the insides, `client/doors.gd` hangs the doors. A shut door is solid: it stops robots, bullets and sight. X (E) opens or shuts the one in front of you, for everybody; bots open them too, and a blast nearby throws them open.
+
 **Upper-body movement** (and all of *Light*) comes from human animation clips (`assets/motion/human.res`, baked by `art/motion/bake.gd`), blended by speed; code aims the gun, plants hands and leans the body. Robots are heavy: they take a moment to reach full speed, and a fall from a height drives them into their knees (up to 1.15 s before they can walk) and breaks the ground.
 
-**Meridian's buildings:** about a hundred more can be entered, in four kinds with their own plans (`shared/places.gd`): stores with a stockroom and mezzanine, diners with a kitchen, offices with a stairwell, and atriums with galleries. Townsfolk robots work and shop there; they are unarmed, cannot be hurt and duck when shooting starts. The brands on the shops are spoofs, all in `art/city/signs.py`.
+**Meridian's buildings:** about 250 buildings can be entered, in fifteen kinds with their own plans besides the small houses. `shared/venues.gd` has the bank, firehouse, jazz club, hotel (guest rooms with doors of their own), museum, arcade and three restaurants (pizzeria, noodle house, grand dining room); `client/venues_look.gd` their looks, names and colours, and those that tell offices and atriums apart. `City.SHARE` sets how common each is; no block has two alike. `shared/places.gd` has the rest: stores with a stockroom and mezzanine, diners with a kitchen, offices with a stairwell, and atriums with galleries. `shared/stock.gd` then furnishes every room: it finds free wall and floor, keeps doors, stairs, windows, finds and walking room clear, and places what suits the building (`LISTS`); looks in `client/stock_look.gd`. The brands on the shops are spoofs, all in `art/city/signs.py`.
+
+**Who lives here:** robots run the town, people do the work. Robots shop, commute, dine and sit about (`client/folk.gd`); humans sweep, cook, wait at table, type and push deliveries (`client/person.gd`). A small cast plays whoever is nearest (`Scenery.show_folk`). Nobody of them is armed or can be hurt; they duck when shooting starts. The people are made by `art/blender/humans.py` (MakeHuman, CC0) and move by `art/motion/people.gd`, which fits the animation library to each body and adds the work: sweeping, trays, carts, wiping, typing, cowering. Line-up: `Godot --path . res://tests/people.tscn -- shots=<dir>`.
+
+**Trains:** a subway under 5 Avenue and an elevated line over 2 Avenue, four stops each (59, 50, 42 and 34 ST), two trains a line. Stations are blue and red squares on the map. Walk in while the doors are open, walk about on board, shoot through the windows, land on the roof of the elevated ones. They stop for nobody on the tracks; between the two tracks is safe. `shared/rail.gd` works out where each train is from the match clock alone, so nothing is sent; a robot aboard is carried by the clock of its own input, which keeps prediction exact. Looks: `client/rail_look.gd`; sounds: `art/sound/trains.py`. Test: `Godot --headless --path . --fixed-fps 60 -s res://tests/rail.gd`.
 
 **Cars** can be driven on both maps. They smoke when badly damaged, then explode; the bodywork stops bullets but the driver can be hit through the windows. Bots do not drive.
 
 **Which monitor:** the menu has "Monitor" and "Window: Full screen / Movable". The choice is remembered.
 
 **Vibration:** Off / Light / Normal / Strong in the menu. On macOS, `tools/padbuzz` drives a Stadia pad directly if the system cannot.
+
+**First launch:** on a computer that has never run the game, preparing the graphics takes a minute or two; the game says so, and the match waits (a player counts as ready once their picture moves, `Game.warming`). Keep `shader_baker/enabled` on for the macOS export, and export it with a window (not `--headless`): without it most first launches crashed or hung in Apple's shader compiler; with it 9 of 10 worked, and starting again was enough for the tenth.
 
 **With friends:** choose "Host for friends". Same network: they enter the address shown. Over the internet: forward UDP port 7777 or run a server:
 `Godot --headless --path . -- server port=7777 bots=0 map=2` (bots: 0 easy, 1 normal, 2 hard; map: 0 Harbour, 1 Meridian, 2 in turn).
@@ -84,3 +94,5 @@ Numbers to tune (guns) are in `shared/rules.gd`, wall timing in `shared/zone.gd`
 - Pose sheet and hitbox check: `Godot --path . res://tests/poses.tscn -- shots=<dir>`
 - Still views of the map: `Godot --path . res://tests/tour.tscn -- shots=<dir> [seed=N] [ring=N] [quality=0-2]`
 - The first robots, the violet world and the solid-block harbour are kept in `art/old/`.
+
+**Firing:** sounds are built by `art/sound/guns.py` from the dry recordings in `art/sound/dry` (close by, streets away, echo); `client/sounds.gd` mixes them (`_mixer`, `level`), `Game._report` picks what is heard from where. Recoil is a set of springs in `client/avatar.gd` (`fired`, `struck`), its strength from `Avatar.shove`; the player's view jumps and settles where the old recoil would have left it, so gun balance is unchanged. Tests: `tests/recoil.tscn` (strips and measurements), `tests/loud.tscn` (records the mixer's output), `tests/range.tscn -- kick`.

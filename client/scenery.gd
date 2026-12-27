@@ -47,6 +47,13 @@ func build(a: Arena, quality: int) -> void:
 		add_child(v)
 		v.setup(c, town)
 		car_views.append(v)
+	doors = Doors.new()
+	add_child(doors)
+	doors.setup(arena)
+	if arena.rail:
+		trains = RailLook.new()
+		add_child(trains)
+		trains.build(self, quality)
 	_front()
 	_flush()
 	_dry()
@@ -115,6 +122,7 @@ func _land() -> void:
 	for j in n - 1:
 		for i in n - 1:
 			var a := j * n + i
+			if arena.holes.has(Vector2i(i, j)) or arena.holes.has(Vector2i(i + 1, j)) or arena.holes.has(Vector2i(i, j + 1)) or arena.holes.has(Vector2i(i + 1, j + 1)): continue # stairs go down here
 			idx.append_array([a, a + 1, a + n, a + 1, a + n + 1, a + n])
 	map_image = ImageTexture.create_from_image(img)
 	var arr := []
@@ -152,6 +160,7 @@ func _land() -> void:
 	sm.set_shader_parameter("noise_tex", noise())
 	sm.set_shader_parameter("shallow", Color(0.12, 0.30, 0.32) if town else Color(0.16, 0.24, 0.22))
 	sm.set_shader_parameter("deep", Color(0.010, 0.070, 0.105) if town else Color(0.012, 0.030, 0.036))
+	if arena.rail: sm.set_shader_parameter("dug", Vector4(Rail.LINES[0].x - 8.5, Rail.STOPS[0] - 27.0, Rail.LINES[0].x + 8.5, Rail.STOPS[3] + 27.0))
 	sea = MeshInstance3D.new()
 	sea.mesh = pm
 	sea.material_override = sm
@@ -275,14 +284,20 @@ func mat(id: String, tint: Color, tile := 3.0, puddles := 0.0) -> ShaderMaterial
 	return cache[k]
 
 var car_views: Array = []
+var doors: Doors
+var trains: RailLook
 var folk := {} # townsfolk now about: number -> Folk
 
-const CAST := {"clerk": 4, "cook": 2, "waiter": 2, "porter": 2, "office": 4, "shopper": 5}
+# Who can be about at once. Robots shop, travel and sit in offices; people do the work.
+const CAST := {"shopper": 7, "office": 2, "commuter": 7}
+const CREW := {"clerk": 4, "cook": 3, "waiter": 4, "porter": 3, "cleaner": 7, "typist": 3}
 var idle := {} # trade -> townsfolk without a place right now
 var folk_turn := 0
+func _place_of(p: Array) -> Vector3: return (p[0] as Transform3D).origin if p.size() < 5 or p[4] is not int else trains.cars[p[4]].position + (p[0] as Transform3D).origin
+
 func show_folk(dt: float, eye: Vector3) -> void: # a small cast, made while loading, plays whoever is nearby
 	for i in folk.keys():
-		if eye.distance_to((arena.folk[i][0] as Transform3D).origin) > 58.0:
+		if eye.distance_to(_place_of(arena.folk[i])) > 58.0:
 			folk[i].visible = false
 			idle[folk[i].trade].append(folk[i])
 			folk.erase(i)
@@ -291,20 +306,45 @@ func show_folk(dt: float, eye: Vector3) -> void: # a small cast, made while load
 	for n in mini(24, arena.folk.size()): # look through a few places each frame
 		folk_turn = (folk_turn + 1) % arena.folk.size()
 		var p: Array = arena.folk[folk_turn]
-		if folk.has(folk_turn) or idle[p[2]].is_empty() or eye.distance_to((p[0] as Transform3D).origin) > 46.0: continue
-		var f: Folk = idle[p[2]].pop_back()
-		f.enter(p[0], p[1])
+		if folk.has(folk_turn): continue
+		var at := _place_of(p)
+		if eye.distance_to(at) > 46.0 or Rail.dug(at) != Rail.dug(eye) and eye.distance_to(at) > 14.0: continue
+		if idle[p[2]].is_empty() and not _borrow(p[2], eye.distance_to(at), eye): continue
+		var f: Node3D = idle[p[2]].pop_back()
+		var aboard: bool = p.size() > 4 and p[4] is int
+		var home: Node = trains.cars[p[4]] if aboard else self
+		if f.get_parent() != home: f.reparent(home, false)
+		if f is Person: f.enter(p[0], p[1], p[4] if p.size() > 4 and not aboard else 0.0)
+		else: f.enter(p[0], p[1])
 		folk[folk_turn] = f
+
+# Everybody of a trade is busy: whoever is furthest off, and out of sight, comes over to a place much nearer by
+func _borrow(trade: String, near: float, eye: Vector3) -> bool:
+	var cam := get_viewport().get_camera_3d()
+	var worst := near + 7.0
+	var who := -1
+	for i in folk:
+		if folk[i].trade != trade: continue
+		var at := _place_of(arena.folk[i])
+		var far := eye.distance_to(at)
+		if far > worst and (far > 34.0 or cam == null or not cam.is_position_in_frustum(at + Vector3.UP)):
+			worst = far
+			who = i
+	if who < 0: return false
+	folk[who].visible = false
+	idle[trade].append(folk[who])
+	folk.erase(who)
+	return true
 
 func _cast() -> void:
 	var die := 3
-	for trade in CAST:
+	for trade in CAST.keys() + CREW.keys():
 		idle[trade] = []
-		for k in CAST[trade]:
+		for k in CAST.get(trade, 0) + CREW.get(trade, 0):
 			die += 7
-			var f := Folk.new()
+			var f: Node3D = Folk.new() if CAST.has(trade) else Person.new()
 			add_child(f)
-			f.setup(trade, die)
+			f.setup(trade, die if CAST.has(trade) else k)
 			idle[trade].append(f)
 
 func noise_at(at: Vector3, reach: float) -> void: # shots and blasts send people ducking
@@ -317,7 +357,7 @@ const CELL := 64.0 # batches are split into map squares so whatever is out of vi
 func put(m: Material, t: Transform3D, mesh: Mesh = null) -> void:
 	var w := t.basis.get_scale()
 	var fine := mesh == null and minf(w.x, minf(w.y, w.z)) < 0.13 and maxf(w.x, maxf(w.y, w.z)) < 3.2 # trim: no shadow, not drawn far away
-	var k := [m, mesh, floori(t.origin.x / CELL), floori(t.origin.z / CELL), fine]
+	var k := [m, mesh, floori(t.origin.x / CELL), floori(t.origin.z / CELL), fine, town and Rail.dug(t.origin)]
 	if not heaps.has(k): heaps[k] = []
 	heaps[k].append(t)
 
@@ -325,7 +365,7 @@ func put(m: Material, t: Transform3D, mesh: Mesh = null) -> void:
 var dabs := {}
 const ROOM := 32.0
 func daub(c: Color, t: Transform3D, mesh: Mesh = null) -> void:
-	var k := [mesh, floori(t.origin.x / ROOM), floori(t.origin.z / ROOM)]
+	var k := [mesh, floori(t.origin.x / ROOM), floori(t.origin.z / ROOM), town and Rail.dug(t.origin)]
 	if not dabs.has(k): dabs[k] = [[], []]
 	dabs[k][0].append(t)
 	dabs[k][1].append(c)
@@ -352,8 +392,16 @@ func _dry() -> void:
 		n.material_override = m
 		n.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		n.visibility_range_end = 62.0
+		if k[3]: _bury(n)
 		add_child(n)
 	dabs.clear()
+
+# Things under the street: no sun reaches them, and they are only drawn when they could be seen
+var deep: Array = []
+func _bury(n: GeometryInstance3D) -> void:
+	n.layers = 2
+	n.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	deep.append(n)
 
 func slab(m: Material, at: Vector3, size: Vector3, turn := Basis.IDENTITY) -> void:
 	put(m, Transform3D(turn * Basis.from_scale(size), at))
@@ -372,6 +420,7 @@ func _flush() -> void:
 		if k[4]:
 			n.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			n.visibility_range_end = trim_far
+		if k[5]: _bury(n)
 		add_child(n)
 	heaps.clear()
 
@@ -392,7 +441,9 @@ func _props() -> void:
 	var skin := [mat("concrete_wall_008", Color(0.74, 0.73, 0.70), 3.0), mat("rusty_painted_metal", Color(0.50, 0.44, 0.36), 2.4)]
 	var built := {10: mat("concrete_wall_008", Color(0.74, 0.73, 0.70), 3.0), 11: mat("concrete_layers_02", Color(0.62, 0.62, 0.60), 3.5), 12: mat("rusty_painted_metal", Color(0.50, 0.44, 0.36), 2.4),
 		20: mat("concrete_panels", Color(0.50, 0.50, 0.49), 3.0), 21: mat("metal_plate_02", Color(0.36, 0.38, 0.42), 2.0), 22: mat("rusty_metal_02", Color(0.50, 0.48, 0.45), 1.6), 23: mat("metal_plate_02", Color(0.30, 0.34, 0.30), 1.4), 24: mat("rusty_painted_metal", CARGO[1], 1.8)}
-	for q in [[30, "sandstone_blocks_08", Color(0.98, 1.06, 1.19), 3.6], [31, "brick_wall_001", Color(1.25, 1.02, 0.92), 2.4], [32, "brick_wall_09", Color(1.10, 0.86, 0.74), 2.6], [33, "white_plaster_02", Color(1.10, 1.09, 1.05), 4.0]]: if town: built[q[0]] = mat(q[1], q[2], q[3])
+	for q in [[30, "sandstone_blocks_08", Color(0.98, 1.06, 1.19), 3.6], [31, "brick_wall_001", Color(1.25, 1.02, 0.92), 2.4], [32, "brick_wall_09", Color(1.10, 0.86, 0.74), 2.6], [33, "white_plaster_02", Color(1.28, 1.27, 1.22), 4.0]]: if town: built[q[0]] = mat(q[1], q[2], q[3])
+	if town: RailLook.stuff(self, built)
+	for q in Fronts.SKINS: if town: built[q[0]] = mat(q[1], q[2], q[3])
 	var i := 0
 	for q in arena.boxes:
 		var t: Transform3D = q[0]
@@ -501,9 +552,9 @@ func _district(q: int) -> void:
 	var ac := _model("exterior_aircon_unit")
 	for q2 in arena.windows: # [frame, closed?]
 		var w: Transform3D = q2[0]
-		slab(steel, w * Vector3(0, -0.78, 0.10), Vector3(1.56, 0.10, 0.36), w.basis)
-		slab(steel, w * Vector3(0, 0.78, 0.13), Vector3(1.56, 0.10, 0.40), w.basis)
-		for x in [-0.72, 0.72]: slab(steel, w * Vector3(x, 0, 0.02), Vector3(0.09, 1.5, 0.28), w.basis)
+		if not town: slab(steel, w * Vector3(0, -0.78, 0.10), Vector3(1.56, 0.10, 0.36), w.basis)
+		if not town: slab(steel, w * Vector3(0, 0.78, 0.13), Vector3(1.56, 0.10, 0.40), w.basis)
+		if not town: for x in [-0.72, 0.72]: slab(steel, w * Vector3(x, 0, 0.02), Vector3(0.09, 1.5, 0.28), w.basis)
 		if q2[1]:
 			var roll := r.randf()
 			put(panes[1 if roll < 0.40 else (2 if roll < 0.55 else 0)], w * Transform3D(Basis(Vector3.UP, -PI / 2) * Basis.from_scale(Vector3(0.62, 0.97, 1.0)), Vector3.ZERO), glass)
@@ -516,23 +567,24 @@ func _district(q: int) -> void:
 		var d: float = h.d
 		var tall: float = h.floors * Buildings.H
 		n += 1
-		for x in [-1, 1]:
+		if not town: for x in [-1, 1]:
 			for z in [-1, 1]: slab(steel, t * Vector3(x * w / 2, tall / 2 + 0.4, z * d / 2), Vector3(0.36, tall + 0.9, 0.36), t.basis)
 		for f in h.floors: # belts between floors, pipes, floor lights
 			var y: float = (f + 1) * Buildings.H - 0.05
-			for x in [-1, 1]:
+			if not town: for x in [-1, 1]:
 				slab(steel, t * Vector3(x * (w / 2 + 0.05), y, 0), Vector3(0.16, 0.24, d - 0.3), t.basis)
 				slab(steel, t * Vector3(0, y, x * (d / 2 + 0.05)), Vector3(w - 0.3, 0.24, 0.16), t.basis)
-			for z in [-1, 1]:
+			if not town: for z in [-1, 1]:
 				slab(cool if (n + f) % 3 else strip, t * Vector3(w * 0.12, y - 0.22, z * d * 0.24), Vector3(1.3, 0.05, 0.14), t.basis)
 				slab(dark, t * Vector3(w * 0.12, y - 0.18, z * d * 0.24), Vector3(1.4, 0.05, 0.22), t.basis)
-			if r.randf() < [0.0, 0.5, 1.0][q]: _lamp(t * Vector3(w * 0.12, y - 0.7, 0), Color(0.80, 0.90, 1.0) if (n + f) % 3 else Color(1.0, 0.72, 0.42), 3.4, 9.5)
+			if r.randf() < [0.0, 0.5, 1.0][q]: _lamp(t * Vector3(w * 0.12, y - 0.7, 0), Color(0.80, 0.90, 1.0) if (n + f) % 3 and not town else Color(1.0, 0.72, 0.42), 3.4, 9.5)
 		for x in [-1, 1]:
 			for k in r.randi_range(1, 3): slab(steel, t * Vector3(x * (w / 2 + 0.10), tall / 2, d / 2 - 0.7 - k * 0.24), Vector3(0.12, tall, 0.12), t.basis)
 		for k in r.randi_range(2, 4): slab(dark, t * Vector3(w * 0.30, tall + 0.35 + k * 0.05, d * 0.05 * k), Vector3(0.8, 0.7 + k * 0.1, 0.5), t.basis)
 		slab(steel, t * Vector3(w * 0.4, tall + 1.9, -d * 0.4), Vector3(0.06, 3.8, 0.06), t.basis) # aerial
 		for k in 4: slab(steel, t * Vector3(w * 0.4, tall + 2.2 + k * 0.4, -d * 0.4), Vector3(0.9 - k * 0.16, 0.03, 0.03), t.basis)
 		for o: Transform3D in h.doors: # frame, canopy and light over each doorway
+			if town: continue
 			for x in [-0.88, 0.88]: slab(paint, o * Vector3(x, 1.25, 0.03), Vector3(0.16, 2.5, 0.36), o.basis)
 			slab(paint, o * Vector3(0, 2.54, 0.03), Vector3(1.92, 0.18, 0.36), o.basis)
 			if h.canopies.has(o):
@@ -559,13 +611,16 @@ func _district(q: int) -> void:
 	var names: Array = [["OIL BAR", Color(1.0, 0.45, 0.16)], ["DELI", Color(1.0, 0.25, 0.18)], ["BOOKS", Color(0.45, 0.90, 1.0)], ["ROBOT REPAIR", Color(1.0, 0.66, 0.25)], ["PIZZA", Color(1.0, 0.32, 0.22)], ["JAZZ", Color(0.75, 0.55, 1.0)], ["LAUNDRY", Color(0.55, 0.75, 1.0)], ["HOTEL", Color(1.0, 0.30, 0.45)], ["RECORDS", Color(0.70, 1.0, 0.55)], ["DINER", Color(0.60, 0.95, 0.90)]] if town else [["BERTH 12", Color(1.0, 0.50, 0.16)], ["PORT OFFICE", Color(0.45, 0.90, 1.0)], ["NIGHT SHIFT BAR", Color(1.0, 0.32, 0.22)], ["DRY DOCK 3", Color(1.0, 0.66, 0.25)], ["ROPE & SALVAGE", Color(0.70, 1.0, 0.55)], ["PUMP HOUSE", Color(0.55, 0.75, 1.0)], ["PARTS", Color(1.0, 0.70, 0.30)], ["CANTEEN", Color(0.60, 0.95, 0.90)]]
 	for i in mini(names.size(), arena.houses.size()): # blade signs, readable along the street
 		var h: Dictionary = arena.houses[(i * 5 + 1) % arena.houses.size()]
-		if h.has("plan"): continue
+		if h.has("plan") or town: continue
 		var long: float = String(names[i][0]).length() * 0.235 + 0.2
 		var at: Vector3 = h.t * Vector3(h.w / 2 + 0.75, 3.6 + long / 2, h.d / 2 - 1.2)
 		slab(steel, at, Vector3(0.56, long, 0.14), h.t.basis)
 		slab(steel, at + h.t.basis * Vector3(-0.45, long * 0.3, 0), Vector3(0.7, 0.05, 0.05), h.t.basis)
 		for f in [0.0, PI]: _sign(Transform3D(h.t.basis * Basis(Vector3.UP, f), at + h.t.basis * Vector3(0, 0, 0.076 if f == 0 else -0.076)), names[i][0], names[i][1], 0.0034, true)
 	if not town: _cables(r)
+	else:
+		Fronts.build(self)
+		Homes.build(self)
 	_furniture(steel, dark, paint, cool)
 
 func _furniture(steel: Material, dark: Material, paint: Material, cool: Material) -> void:
@@ -597,6 +652,7 @@ func _furniture(steel: Material, dark: Material, paint: Material, cool: Material
 				slab(cool if r.randf() < 0.6 else dark, t * Vector3(-0.085, z.y + 0.24, 0.1), Vector3(0.012, 0.30, 0.50), t.basis)
 				slab(dark, t * Vector3(0.18, z.y + 0.02, 0.1), Vector3(0.18, 0.03, 0.46), t.basis)
 			2: pod(t * Transform3D(Basis.IDENTITY, Vector3(0, z.y / 2, 0)), z, r.randi() % 4)
+			_ when f[2] >= 10: Homes.piece(self, t, z, f[2], r)
 			3: # lockers
 				var c: Material = [olive, tan, paint][r.randi() % 3]
 				slab(c, t * Vector3(0, z.y / 2, 0), z, t.basis)

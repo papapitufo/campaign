@@ -27,6 +27,9 @@ var masts: Array = [] # base of each relay mast
 var sites: Array = [] # [x, z, ground height, kind]
 var roads: Array = [] # [from Vector2, to Vector2]
 var inside: Array = [] # [loot position, house index]; these keep their own height
+var doorways: Array = [] # where a real door hangs: [frame at its foot, +Z out of the building; width, height, kind], see client/doors.gd
+var doors: Array = [] # the same, once built: {o, wide, high, kind, state, body}; state 0 shut, 1 swung towards -Z, 2 towards +Z
+var door_map := {} # map square of 8 m -> numbers of the doors in or beside it
 var ladders: Array = [] # [foot, +Z pointing away from the wall; height of the ledge at the top]
 var decks: Array = [] # [Transform3D with scale] walkways between blocks
 # the city only
@@ -44,6 +47,11 @@ var folk: Array = [] # townsfolk, who only stand about: [Transform3D, what they 
 var posts: Array = [] # [foot, avenue, street, side]
 var rounds_: Array = [] # upright cylinders: [foot, radius, height]
 var nav: AStarGrid2D # street routing for bots; none on the open harbour map
+var rail: Rail # trains; none at the harbour
+var holes := {} # corners of the ground grid that are left out: stairs go down there
+var patches: Array = [] # pavement put back around them: [x0, x1, z0, z1]
+var stairs_rail: Array = [] # [foot, head, on the elevated line?]
+var legs: Array = [] # where the elevated line stands
 const CELL := 2.0
 const YARD := Vector2(41, 48) # half-size of the harbour district
 const YARD_H := 3.4
@@ -318,6 +326,7 @@ func _collide() -> void:
 	hm.map_depth = N
 	var data := heights.duplicate()
 	for i in data.size(): data[i] /= STEP
+	for q: Vector2i in holes: data[q.y * N + q.x] = NAN
 	hm.map_data = data
 	_shape(body, hm, Transform3D(Basis.from_scale(Vector3.ONE * STEP), Vector3.ZERO))
 	for b in boxes:
@@ -366,6 +375,21 @@ func _collide() -> void:
 		cy.height = s[1]
 		_shape(body, cy, s[0] * Transform3D(Basis.IDENTITY, Vector3(0, s[1] / 2, 0)))
 	add_child(body)
+	for q in doorways: # every door is a body of its own, there only while it is shut
+		var db := StaticBody3D.new()
+		var ds := CollisionShape3D.new()
+		var box := BoxShape3D.new()
+		box.size = Vector3(q[1], q[2], 0.09)
+		ds.shape = box
+		ds.position.y = q[2] / 2
+		db.add_child(ds)
+		db.transform = q[0]
+		db.set_meta("door", doors.size())
+		add_child(db)
+		doors.append({"o": q[0], "wide": q[1], "high": q[2], "kind": q[3], "state": 0, "body": db})
+		var spots := {}
+		for x in [-3.3, 3.3]: for z in [-3.3, 3.3]: spots[Vector2i(floori((db.position.x + x) / 8.0), floori((db.position.z + z) / 8.0))] = true
+		for k in spots: door_map.get_or_add(k, []).append(doors.size() - 1)
 	for q in rides: cars.add(self, q[0], q[1], q[2])
 
 func _tube(body: StaticBody3D, at: Vector3, r: float, h: float) -> void:
@@ -384,6 +408,39 @@ func _shape(body: StaticBody3D, sh: Shape3D, t: Transform3D) -> void:
 	body.shape_owner_set_transform(o, t)
 	body.shape_owner_add_shape(o, sh)
 
+func set_door(i: int, state: int) -> void:
+	doors[i].state = state
+	doors[i].body.collision_layer = 1 if state == 0 else 0
+
+# The door a robot here, looking this way, would open or shut: [number, distance], or [-1, INF]
+func door_near(p: Vector3, yaw: float) -> Array:
+	var best := [-1, INF]
+	for i in door_map.get(Vector2i(floori(p.x / 8.0), floori(p.z / 8.0)), []):
+		var d: Dictionary = doors[i]
+		var o: Transform3D = d.o
+		if absf(p.x - o.origin.x) > 3.2 or absf(p.z - o.origin.z) > 3.2 or absf(p.y - o.origin.y) > 1.2: continue
+		var q := (p - o.origin) * o.basis
+		if absf(q.z) < 0.25: continue # standing in it
+		var to := Vector2(clampf(q.x, -d.wide * 0.3, d.wide * 0.3) - q.x, -q.z)
+		var far := to.length()
+		if far > 1.9 or far >= best[1]: continue
+		var way := Vector3(-sin(yaw), 0, -cos(yaw)) * o.basis
+		if to.normalized().dot(Vector2(way.x, way.z)) > 0.6: best = [i, far]
+	return best
+
+# What using it would do: the new state, or -1 while somebody stands in the way of shutting it
+func door_next(i: int, p: Vector3, robots: Array) -> int:
+	var d: Dictionary = doors[i]
+	var inv: Transform3D = (d.o as Transform3D).affine_inverse()
+	if d.state == 0: return 1 if (inv * p).z > 0 else 2
+	for r: Vector3 in robots:
+		var q := inv * r
+		if absf(q.x) < d.wide / 2 + 0.36 and absf(q.z) < 0.46 and q.y > -1.9 and q.y < d.high: return -1
+	return 0
+
+# Below sea level but dry: only down in the subway
+func dry(p: Vector3) -> bool: return rail != null and Rail.dug(p)
+
 # Which building a point is in, or -1
 func house_at(p: Vector3) -> int:
 	for i in houses.size():
@@ -398,6 +455,10 @@ func route(from: Vector3, to: Vector3, to_house: int) -> Array[Vector3]:
 	if here >= 0 and here == to_house: return [to]
 	if here >= 0: out.append_array(_door(here, to, true))
 	var tail: Array[Vector3] = []
+	if rail:
+		if rail._here(from) >= 0 and rail._here(from) == rail._here(to): return [to]
+		if here < 0: out.append_array(rail.way(from, to, true))
+		if to_house < 0: tail = rail.way(to, from, false)
 	if to_house >= 0: tail = _door(to_house, from, false)
 	if nav: out.append_array(_streets(from if out.is_empty() else out[-1], to if tail.is_empty() else tail[0]))
 	out.append_array(tail)

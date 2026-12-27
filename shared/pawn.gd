@@ -56,6 +56,10 @@ var car := -1
 var car_yaw := 0.0
 var car_tilt := 0.0
 var bump := 0.0 # speed lost against something in the last step
+# aboard a train, or on its roof: which one, and the moment on the clock it was last moved to
+var ride := -1
+var ride_t := 0.0
+var rammed := 0.0 # speed of the train that has just run it over
 var stand := CollisionShape3D.new()
 var hull := CollisionShape3D.new()
 const REACH := 2.65 # highest ledge above the feet that can be grabbed
@@ -104,12 +108,12 @@ func step(i: PackedFloat32Array) -> void:
 		_climb_on()
 		return
 	var pressed := b & Rules.JUMP and not (prev & Rules.JUMP)
-	if not gliding and land <= 0 and b & Rules.JUMP and (pressed or not grounded):
+	if not gliding and ride < 0 and land <= 0 and b & Rules.JUMP and (pressed or not grounded):
 		if climb(dir if dir.length() > 0.3 else Rules.forward(yaw, 0), b & Rules.SPRINT != 0): return
 		if pressed and not grounded and can_sail():
 			gliding = true
 			velocity.y = minf(velocity.y, -4.0)
-	if not gliding and _ladder(dir, b, pressed): return
+	if not gliding and ride < 0 and _ladder(dir, b, pressed): return
 	if gliding:
 		aiming = false
 		crouched = false
@@ -127,7 +131,7 @@ func step(i: PackedFloat32Array) -> void:
 		if crouched: speed = 2.5
 		elif aiming: speed = minf(3.1, gait.walk * 0.74)
 		elif b & Rules.SPRINT and i[2] < -0.3: speed = gait.run
-		var depth := Rules.SEA - position.y
+		var depth := Rules.SEA - position.y if arena == null or not arena.dry(position) else -1.0
 		speed *= lerpf(1.0, 0.5, clampf(depth / 1.3, 0, 1))
 		if land > 0: speed *= clampf(1.0 - land / maxf(land_time, 0.01), 0, 1) ** 3 # legs first, then walking
 		var pace := Vector2(velocity.x, velocity.z).length()
@@ -150,15 +154,21 @@ func step(i: PackedFloat32Array) -> void:
 			velocity.y = 6.3
 	var falling := -velocity.y
 	var was_down := grounded
-	move_and_slide()
-	position.x = clampf(position.x, -Rules.HALF + 4, Rules.HALF - 4)
-	position.z = clampf(position.z, -Rules.HALF + 4, Rules.HALF - 4)
-	grounded = is_on_floor()
-	if grounded and not was_down and position.y > Rules.SEA - 0.6: _touch_down(falling)
+	if ride >= 0: arena.rail.carry(self, i[6])
+	else:
+		move_and_slide()
+		position.x = clampf(position.x, -Rules.HALF + 4, Rules.HALF - 4)
+		position.z = clampf(position.z, -Rules.HALF + 4, Rules.HALF - 4)
+		grounded = is_on_floor()
+		if arena and arena.rail: arena.rail.meet(self, i[6])
+	if grounded and not was_down and (position.y > Rules.SEA - 0.6 or arena.dry(position)): _touch_down(falling)
 	if gliding and (grounded or position.y < Rules.SEA - 0.4): gliding = false
 
 # Seconds a heavy robot needs to get out of its knees after hitting the ground at this speed
-static func recovery(speed: float) -> float: return clampf(remap(speed, 7.5, 21.0, 0.12, 1.15), 0.0, 1.15) if speed > 7.5 else 0.0
+static func recovery(speed: float) -> float: return clampf(remap(speed, 8.5, 31.0, 0.08, 1.15), 0.0, 1.15) if speed > 8.5 else 0.0
+
+# How many metres it fell to land this fast
+static func fell(speed: float) -> float: return speed * speed / 48.0
 
 func _touch_down(speed: float) -> void:
 	land_time = recovery(speed)
@@ -199,7 +209,7 @@ func lean() -> Vector3:
 	return Vector3(-sin(yaw) * o.x, o.y, -cos(yaw) * o.x) if grounded and car < 0 else Vector3.ZERO
 
 func can_sail() -> bool: # stepped off something high: the sails open again
-	return position.y > Rules.SEA + 4.0 and ray(position + Vector3(0, 0.2, 0), position - Vector3(0, 6.5, 0)).is_empty()
+	return ride < 0 and position.y > Rules.SEA + 4.0 and ray(position + Vector3(0, 0.2, 0), position - Vector3(0, 6.5, 0)).is_empty()
 
 func _climb_on() -> void:
 	climb_left -= Rules.DT
@@ -207,8 +217,14 @@ func _climb_on() -> void:
 	crouched = false
 	grounded = false
 	var u := clampf(1.0 - climb_left / climb_time, 0, 1)
-	var up := smoothstep(0.0, 0.68, u)
-	var on := smoothstep(0.42, 1.0, u)
+	var up: float
+	var on: float
+	if climb_to.y - climb_from.y > 1.1: # gather, jump for the edge, hang for a moment, heave, get a foot up
+		up = 0.55 * ease(clampf((u - 0.12) / 0.24, 0, 1), 0.45) + 0.08 * clampf((u - 0.36) / 0.14, 0, 1) + 0.37 * smoothstep(0.48, 0.88, u)
+		on = 0.12 * smoothstep(0.05, 0.3, u) + 0.88 * smoothstep(0.44, 0.92, u)
+	else: # a hand on it and over
+		up = 0.75 * ease(clampf((u - 0.08) / 0.34, 0, 1), 0.5) + 0.25 * smoothstep(0.42, 0.72, u)
+		on = smoothstep(0.30, 1.0, u)
 	position = Vector3(lerpf(climb_from.x, climb_to.x, on), lerpf(climb_from.y, climb_to.y, up), lerpf(climb_from.z, climb_to.z, on))
 	if climb_left <= 0: climb_left = 0.0
 
@@ -221,6 +237,7 @@ func _fits(shape: Shape3D, feet: Vector3) -> bool:
 
 # Where a climb towards `f` would end: on top of what is in front, or beyond it if it is thin (a window, a railing).
 func ledge(f: Vector3) -> Vector3:
+	if ride >= 0: return Vector3.INF
 	f = Vector3(f.x, 0, f.z).normalized()
 	var face := INF
 	var into := f
@@ -257,8 +274,8 @@ func climb(f: Vector3, fast: bool) -> bool:
 	if not to.is_finite(): return false
 	climb_from = position
 	climb_to = to
-	climb_time = 0.24 + 0.20 * (to.y - position.y)
-	if fast: climb_time *= 0.75
+	climb_time = 0.40 + 0.29 * maxf(to.y - position.y, 0.3)
+	if fast: climb_time *= 0.8
 	climb_left = climb_time
 	var out := to - position
 	velocity = Vector3(out.x, 0, out.z).normalized() * (5.5 if fast else 2.5)

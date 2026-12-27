@@ -27,6 +27,7 @@ var best_gun := 0
 var toss := 0.0 # winding up a throw
 var path: Array[Vector3] = []
 var path_for := Vector3.INF
+var knock := 0.0 # until it may use a door again
 
 func _init(server: Node, pawn: Pawn, sd: int) -> void:
 	sv = server
@@ -49,18 +50,21 @@ func _inside(safe: Vector3) -> Vector3:
 func _loot_goal(a: Arena) -> Vector3: # bots search ground floors and open ground
 	for t in 8:
 		var p: Vector3 = a.loot_spots[rng.randi() % a.loot_spots.size()]
-		if p.y < a.height(p.x, p.z) + 1.0: return p
+		if absf(p.y - a.height(p.x, p.z)) < 1.0: return p
 	return a.loot_spots[0]
 
 func _wander() -> Vector3:
 	var a: Arena = sv.arena
 	if sv.time > 60.0 and rng.randf() < 0.7: return _inside(sv.zone.next_ring(sv.time))
+	if a.rail and rng.randf() < 0.10: # down to the trains, or up to them
+		var p: Vector3 = a.rail.spots[rng.randi() % a.rail.spots.size()]
+		if me.position.distance_to(p) < 90.0: return p
 	if rng.randf() < 0.6 and a.loot_spots.size() > 0: return _loot_goal(a)
 	var h: Vector4 = a.hills[rng.randi() % a.hills.size()]
 	return Vector3(h.x + rng.randf_range(-25, 25), 0, h.y + rng.randf_range(-25, 25))
 
 # How well each gun suits a distance: [best from, best to]
-const SUITS := [[0.0, 12.0], [0.0, 11.0], [6.0, 45.0], [28.0, 110.0], [50.0, 200.0], [0.0, 24.0], [8.0, 60.0]]
+const SUITS := [[0.0, 12.0], [0.0, 11.0], [6.0, 45.0], [28.0, 110.0], [50.0, 200.0], [0.0, 24.0], [8.0, 60.0], [5.0, 50.0], [0.0, 32.0], [15.0, 85.0], [0.0, 15.0], [0.0, 10.0]]
 func _choose(d: float) -> void:
 	var top := -INF
 	for i in me.slots.size():
@@ -121,7 +125,7 @@ func _find_cover() -> void:
 		var a := i * TAU / 14 + rng.randf() * 0.3
 		for d in [3.0, 6.5, 11.0]:
 			var p := me.position + Vector3(cos(a) * d, 0, sin(a) * d)
-			p.y = maxf(sv.arena.height(p.x, p.z), me.position.y - 1.5)
+			p.y = maxf(sv.arena.height(p.x, p.z), me.position.y - 1.5) if not sv.arena.dry(me.position) else me.position.y
 			if d >= near or sv.zone.outside(p, sv.time + 6.0) > 0: continue
 			var chest := p + Vector3(0, 1.1, 0)
 			if me.ray(foe.eye(), chest).is_empty(): continue
@@ -203,7 +207,16 @@ func input(dt: float) -> PackedFloat32Array:
 		# walk around things that block the way
 		var ahead := Rules.forward(want + detour, 0)
 		var low := me.position + Vector3(0, 0.8, 0)
-		if not me.gliding and not me.ray(low, low + ahead * 2.4).is_empty():
+		var block := {} if me.gliding else me.ray(low, low + ahead * 2.4)
+		knock -= dt
+		var door: Array = sv.arena.door_near(me.position, yaw) if not me.gliding else [-1, INF]
+		if door[0] >= 0:
+			b &= ~Rules.USE # leaves open ones alone
+			if sv.arena.doors[door[0]].state == 0 and knock <= 0:
+				b |= Rules.USE
+				knock = 0.7
+		if not block.is_empty() and block.collider.has_meta("door"): detour = move_toward(detour, 0, 3.0 * dt) # walks up to it
+		elif not block.is_empty():
 			if detour == 0: detour_dir = 1.0 if rng.randf() < 0.5 else -1.0
 			detour = clampf(detour + detour_dir * 3.5 * dt, -2.2, 2.2)
 		else: detour = move_toward(detour, 0, 0.7 * dt)

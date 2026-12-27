@@ -12,8 +12,8 @@ const BODIES := [ # joint positions in the standing model; hands, head height an
 		"tag": Vector3(-0.198, 1.393, -0.2275), "tag_size": 0.034, "tag2": Vector3(0.5585, 1.530, 0.0), "tag2_size": 0.090, "tag2_accent": true, "weight": 1.5}]
 const CHEST := Vector3(0, 1.20, 0.02)
 const HEAD := Vector3(0, 1.765, -0.01)
-const MUZZLES := [Vector3(0, 0.080, -0.22), Vector3(0, 0.096, -0.51), Vector3(0, 0.090, -0.60), Vector3(0, 0.085, -0.81), Vector3(0, 0.086, -1.02), Vector3(0, 0.082, -0.36), Vector3(0, 0.090, -0.80)]
-const FORES := [Vector3(0, -0.02, -0.02), Vector3(0, 0.020, -0.25), Vector3(0, 0.055, -0.30), Vector3(0, 0.045, -0.27), Vector3(0, 0.050, -0.28), Vector3(0, 0.010, -0.19), Vector3(0, 0.040, -0.30)] # underside of each handguard
+const MUZZLES := [Vector3(0, 0.080, -0.22), Vector3(0, 0.096, -0.51), Vector3(0, 0.090, -0.60), Vector3(0, 0.085, -0.81), Vector3(0, 0.086, -1.02), Vector3(0, 0.082, -0.36), Vector3(0, 0.090, -0.80), Vector3(0, 0.088, -0.75), Vector3(0, 0.084, -0.69), Vector3(0, 0.088, -0.71), Vector3(0, 0.080, -0.285), Vector3(0, 0.112, -0.575)]
+const FORES := [Vector3(0, -0.02, -0.02), Vector3(0, 0.020, -0.25), Vector3(0, 0.055, -0.30), Vector3(0, 0.045, -0.27), Vector3(0, 0.050, -0.28), Vector3(0, 0.010, -0.19), Vector3(0, 0.040, -0.30), Vector3(0, 0.025, -0.33), Vector3(0, -0.005, -0.30), Vector3(0, 0.044, -0.32), Vector3(0, 0.0, -0.155), Vector3(0, 0.028, -0.345)] # underside of each handguard
 # body paint and accent; every livery stays muted so robots sit in the world
 const PAINTS := [[Color(0.42, 0.43, 0.40), Color(0.72, 0.45, 0.03)], [Color(0.43, 0.31, 0.17), Color(0.40, 0.10, 0.05)], [Color(0.16, 0.17, 0.19), Color(0.62, 0.60, 0.53)], [Color(0.40, 0.12, 0.07), Color(0.60, 0.58, 0.50)], [Color(0.20, 0.31, 0.33), Color(0.75, 0.36, 0.08)], [Color(0.55, 0.53, 0.47), Color(0.12, 0.30, 0.36)]]
 const RANGES := [[0.0, 13.0], [13.0, 42.0], [42.0, 0.0]] # metres each detail level is drawn at
@@ -28,7 +28,7 @@ var mount := Node3D.new()
 var guns: Array[Node3D] = []
 var muzzle := Node3D.new()
 var flash := OmniLight3D.new()
-var sail: MeshInstance3D
+var sail := Chute.new()
 var kind := 0
 var body: Dictionary = BODIES[0]
 var phase := 0.0
@@ -37,7 +37,15 @@ var low_amt := 0.0
 var air := 0.0
 var fall := 0.0
 var lean := 0.0
-var kickback := 0.0
+var gun_back := Vector2.ZERO # recoil, each [how far, how fast] on a spring: the gun into the shoulder, its muzzle up,
+var gun_up := Vector2.ZERO
+var gun_side := Vector2.ZERO # sideways,
+var rock := Vector2.ZERO # and the body behind it rocked back
+var brace := 0.0 # leans into a long burst
+var bracing := 0.0
+var jar := Vector3.ZERO # knocked about by a hit: a turn of the chest, and how fast it turns
+var jar_v := Vector3.ZERO
+var heat := 0.0 # of the barrel, see Shots
 var clock := 0.0
 var run := 0.0
 var drive := Vector2.ZERO
@@ -96,6 +104,7 @@ static func gun_model(g: int) -> Node3D: # for loot on the ground
 func repaint(c: Color, trim: Color) -> void:
 	paint = c
 	accent = trim
+	sail.tint(trim)
 	for mi: GeometryInstance3D in rig.find_children("*", "MeshInstance3D", true, false):
 		if mi.material_override == skin:
 			mi.set_instance_shader_parameter("paint", c)
@@ -110,13 +119,14 @@ func setup(look: int, id := 0, livery := -1, soldier := true) -> void:
 	accent = PAINTS[livery % PAINTS.size()][1]
 	add_child(rig)
 	rig.scale = Vector3.ONE * SCALE
+	rig.add_child(sail)
+	sail.tint(accent)
 	for n in ["pelvis", "chest", "head", "thigh_l", "shin_l", "foot_l", "thigh_r", "shin_r", "foot_r", "arm_l", "fore_l", "hand_l", "arm_r", "fore_r", "hand_r"]:
 		part[n] = Node3D.new()
 		rig.add_child(part[n])
 		_part(part[n], body.name + "_" + n, paint, accent)
 	# every robot wears its own number
 	if not soldier: # townsfolk carry neither numbers nor guns
-		_sails()
 		return
 	_number(part.chest, id, body.tag - CHEST, PI, body.tag_size)
 	_number(part.arm_r, id, body.tag2 - body.sh, PI / 2, body.tag2_size)
@@ -136,26 +146,6 @@ func setup(look: int, id := 0, livery := -1, soldier := true) -> void:
 	flash.omni_range = 6
 	flash.light_energy = 0
 	muzzle.add_child(flash)
-	_sails()
-
-func _sails() -> void:
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for s in [-1.0, 1.0]: # two swept solar sails
-		for i in 6:
-			var a := i / 6.0
-			var b := (i + 1) / 6.0
-			var p := func(q: float, z: float) -> Vector3: return Vector3(s * q * 2.6, 0.55 * sin(q * 2.4), z * (1.0 - q * 0.55) + q * 0.9)
-			for v in [p.call(a, -0.7), p.call(b, -0.7), p.call(a, 0.7), p.call(b, -0.7), p.call(b, 0.7), p.call(a, 0.7)]: st.add_vertex(v)
-	st.generate_normals()
-	sail = Kit.node(self, st.commit(), Vector3(0, 2.35, 0))
-	var sm := StandardMaterial3D.new()
-	sm.albedo_color = accent
-	sm.cull_mode = BaseMaterial3D.CULL_DISABLED
-	sm.emission_enabled = true
-	sm.emission = accent
-	sm.emission_energy_multiplier = 0.25
-	sail.material_override = sm
 
 func _number(to: Node3D, id: int, at: Vector3, turn: float, size: float) -> void:
 	var t := TextMesh.new()
@@ -180,9 +170,31 @@ func magnify(m: float) -> void:
 			mi.visibility_range_begin = RANGES[mi.get_meta("lod")][0] * m
 			mi.visibility_range_end = RANGES[mi.get_meta("lod")][1] * m
 
-func fired() -> void:
-	flash.light_energy = 5
-	kickback = 1.0
+# How hard a gun shoves, 0 to 1: Magpie 0.32, Anvil 0.58, Scatterbell 0.89, Needle 1
+static func shove(gun: Dictionary) -> float: return clampf(sqrt(gun.kick / 4.0), 0.0, 1.0)
+
+# Hit by a round flying along dir: the chest jerks away from it
+func struck(dir: Vector3, hard: float) -> void:
+	var local := global_basis.orthonormalized().inverse() * dir
+	jar_v += (Vector3.UP.cross(local) + Vector3.UP * randf_range(-0.5, 0.5)) * (1.6 + 4.0 * hard) / sqrt(body.weight)
+	jar_v = jar_v.limit_length(7.0)
+
+static func _spring(q: Vector2, stiff: float, damp: float, dt: float) -> Vector2:
+	for i in 3:
+		q.y += (-q.x * stiff - q.y * damp) * dt / 3.0
+		q.x += q.y * dt / 3.0
+	return q
+
+func fired(gun: Dictionary) -> void:
+	var p := shove(gun)
+	var give: float = 1.0 / sqrt(body.weight) # the light robot is thrown about more than the heavy one
+	flash.light_energy = (4.0 + 9.0 * p) * lerpf(0.25, 1.0, gun.loud)
+	gun_back.y += 2.3 + 5.4 * p * p # metres a second
+	gun_up.y += (1.7 + 8.6 * p * p) * lerpf(1.0, give, 0.5)
+	gun_side.y += randf_range(-1.0, 1.0) * (1.3 + 1.8 * p)
+	rock.y += (1.0 + 6.0 * p * p) * give
+	bracing = 1.0 if gun.auto else 0.0
+	heat = minf(heat + 0.05 + 0.5 * p * p, 1.6)
 	hot = 1.4
 	ready_amt = maxf(ready_amt, 0.75)
 
@@ -230,6 +242,14 @@ var was_at := Vector3.INF
 var treadmill := false # for tests: the robot stays put and the ground moves
 var act := "" # for townsfolk: a clip to play instead of standing
 signal landed(force: float)
+signal leapt # off the ground by its own legs
+signal heaved(on_top: bool) # got hold of an edge, then got onto it
+var haul := 0.0 # how far through a climb, 0 to 1
+var ledge_up := 1.4 # how far above the feet the edge still is, metres
+var was_hauling := false
+var settle := 0.0 # still straightening up after a climb
+var was_down := true
+var rising := 0.0 # upward speed, for the legs in the air
 
 # How deep into the knees a landing goes, 0 to 1, over its length
 static func squat(u: float) -> float:
@@ -253,33 +273,53 @@ func show_state(vel: Vector3, facing: float, tilt: float, grounded: bool, glidin
 	var pace := stride.length()
 	run = lerpf(run, smoothstep(2.4, 6.6, pace), 1 - exp(-dt * 7))
 	if doing == 2: climb_beat += vel.y * dt * 3.4
-	pull = move_toward(pull, 1.0, dt * 2.2) if doing == 1 else 0.0
+	pull = haul if doing == 1 else 0.0
+	if (doing == 1) != was_hauling:
+		was_hauling = doing == 1
+		if visible: heaved.emit(not was_hauling)
+		if not was_hauling: settle = 1.0
+	settle = move_toward(settle, 0.0, dt * 3.2)
+	rising = lerpf(rising, vel.y, 1 - exp(-dt * 20))
+	if was_down and not grounded and vel.y > 3.0 and doing == 0 and alive and visible: leapt.emit()
+	was_down = grounded
 	low_amt = lerpf(low_amt, 1.0 if (low and land_t > land_len) or doing == 3 else 0.0, 1 - exp(-dt * 11))
 	sit = 1.0 if doing == 3 and alive else 0.0
 	air = move_toward(air, 0.0 if grounded or not alive or doing > 0 else 1.0, dt * (12.0 if grounded else 5.0))
 	fall = move_toward(fall, 0.0 if alive else 1.0, dt * 8)
 	lived = 0.0 if alive else lived + dt
-	kickback = move_toward(kickback, 0, dt * 9)
+	gun_back = _spring(gun_back, 620.0, 30.0, dt)
+	gun_up = _spring(gun_up, 330.0, 20.0, dt)
+	gun_side = _spring(gun_side, 420.0, 18.0, dt)
+	rock = _spring(rock, 210.0, 17.0, dt)
+	for i in 3:
+		jar_v += (-jar * 260.0 - jar_v * 15.0) * dt / 3.0
+		jar += jar_v * dt / 3.0
+	brace = move_toward(brace, bracing if hot > 1.1 and alive else 0.0, dt * (7.0 if hot > 1.1 else 2.5))
+	heat = maxf(0.0, heat - dt * 0.35)
 	hot = maxf(0, hot - dt)
 	var top: Dictionary = Rules.GAIT
 	lean = lerpf(lean, 1.0 if alive and pace > lerpf(top.walk, top.run, 0.5) and not low else 0.0, 1 - exp(-dt * 6))
 	busy = move_toward(busy, 1.0 if (doing == 1 or doing == 2) and alive else 0.0, dt * 9)
-	sail.visible = gliding and alive
+	sail.show_state(gliding and alive and not grounded, local, dt)
 	var armed := alive and not gliding and gun >= 0
 	ready_amt = lerpf(ready_amt, 1.0 if aiming or hot > 0 or low else 0.0, 1 - exp(-dt * (16.0 if aiming or hot > 0 else 5.0)))
 	# --- coming down
 	if doing > 0 or gliding and not grounded: dropping = minf(dropping, 6.0)
 	if not grounded and alive: dropping = maxf(dropping, -vel.y)
 	elif dropping > 0.0:
-		if alive and doing == 0 and dropping > 4.0:
+		if alive and doing == 0 and dropping > 3.0:
 			land_t = 0.0
 			land_len = maxf(0.34, Pawn.recovery(dropping))
-			land_deep = clampf(remap(dropping, 4.0, 19.0, 0.12, 0.60), 0.12, 0.60)
+			land_deep = clampf(remap(dropping, 4.0, 30.0, 0.15, 0.62), 0.12, 0.62) # deeper the further it fell
 			landed.emit(dropping)
 		dropping = 0.0
 	land_t += dt
 	var knees := squat(land_t / land_len) * land_deep if doing == 0 and alive else 0.0
-	var slam := knees * smoothstep(0.30, 0.5, land_deep) / 0.6 # 1 when it takes a hand to stop the fall
+	var strain := 0.0 # knees bent for a climb: gathering itself, then getting up on top
+	if doing == 1: strain = maxf(0.20 * sin(clampf(haul / 0.18, 0, 1) * PI), 0.42 * smoothstep(0.66, 0.90, haul))
+	elif settle > 0.0: strain = 0.40 * smoothstep(0.0, 1.0, settle)
+	if alive and sit == 0.0: knees = maxf(knees, strain)
+	var slam := knees * smoothstep(0.36, 0.5, land_deep) * (1.0 if strain == 0.0 else 0.0) / 0.6 # 1 when it takes a hand to stop the fall
 	# --- which way the legs are going
 	if pace > 0.5 and grounded:
 		var way := atan2(stride.x, -stride.y)
@@ -355,6 +395,7 @@ func show_state(vel: Vector3, facing: float, tilt: float, grounded: bool, glidin
 	swerve = lerpf(swerve, clampf(spin / maxf(dt, 0.001), -4, 4) * pace * 0.012, 1 - exp(-dt * 5))
 	var throw := lerpf(0.0080, 0.0095 + 0.0030 * bulk, trudge)
 	var tip := Basis.from_euler(Vector3(drive.y * throw, 0, -drive.x * throw + swerve * lerpf(0.8, 1.0 + 0.5 * bulk, trudge))) # the whole body leans into it, from the feet up
+	if doing == 1: tip = Basis(Vector3.RIGHT, 0.14 * sin(clampf(pull / 0.36, 0, 1) * PI) - 0.42 * sin(clampf((pull - 0.34) / 0.56, 0, 1) * PI)) # hangs back, then throws its weight over
 	var shift := pose.shift * k
 	shift.y *= lerpf(1.0, 0.72, to_jog * (1.0 - low_amt)) # a machine this heavy bounces a little less
 	var hips := hip_turn * shift + Vector3(0, body.pelvis - 0.030 - knees * body.pelvis * 0.98, knees * 0.16)
@@ -373,6 +414,8 @@ func show_state(vel: Vector3, facing: float, tilt: float, grounded: bool, glidin
 		var ahead := (gait.ankle[1].z - gait.ankle[0].z) # which foot leads, so the hips turn with it
 		var hip_bones := Basis.from_euler(Vector3(-0.10 * to_jog - 0.06 * lean - low_amt * 0.25 + gait.bow.x * 0.35, clampf(ahead * 0.20, -0.25, 0.25) + (gait.yaw[0] + gait.yaw[1]) * 0.25, gait.side * (0.035 + 0.025 * bulk)))
 		pelvis_turn = Basis(Quaternion(pelvis_turn.orthonormalized()).slerp(Quaternion(hip_bones), trudge * lerpf(0.65, 1.0, bulk) * (1.0 - 0.75 * amble)))
+	if alive and sit <= 0.0: # recoil goes through the hips into the legs; feet stay where they are
+		hips += Vector3(0, -0.05 * brace - 0.16 * maxf(rock.x, 0.0), 0.42 * rock.x - 0.02 * brace) * ready_amt
 	if sit > 0: pelvis_turn = Basis(Vector3.RIGHT, 0.12)
 	pelvis_turn = tip * pelvis_turn * Basis(Vector3.RIGHT, -knees * 0.35)
 	hips = tip * hips
@@ -382,7 +425,7 @@ func show_state(vel: Vector3, facing: float, tilt: float, grounded: bool, glidin
 	var up_yaw := Basis(Vector3.UP, hips_yaw * 0.22 * (1.0 - fall))
 	var human := Quaternion(up_yaw * Basis(pose.turn[Motion.CHEST]))
 	var hold := ready_amt * (1.0 - lean) if armed else 0.0
-	var pump := armed and (gun == 0 or gun == 5) # light guns are carried in one hand at a run
+	var pump := armed and (gun == 0 or gun == 5 or gun == 10) # light guns are carried in one hand at a run
 	var bladed := Basis.from_euler(Vector3(-0.10 - 0.05 * to_jog - low_amt * 0.22 + clampf(tilt, -0.7, 0.7) * 0.32, -0.52, 0))
 	var trunk := human.slerp(Quaternion(bladed), hold * 0.72)
 	if armed and hold < 1.0 and not pump: trunk = trunk * Quaternion(Vector3.UP, -0.20 * (1.0 - hold))
@@ -390,14 +433,20 @@ func show_state(vel: Vector3, facing: float, tilt: float, grounded: bool, glidin
 	if trudge > 0.0: # thrown forward by each step and hauled back, shoulders dipping towards the loaded side
 		var heave := Quaternion(Basis.from_euler(Vector3(gait.bow.x * (1.0 - 0.6 * amble) - 0.10 * lean, 0, gait.side * -(0.030 + 0.040 * bulk) * smoothstep(0.5, 4.0, pace) * (1.0 - hold * 0.6))))
 		trunk = trunk.slerp(trunk * heave, trudge)
+	trunk = trunk * Quaternion(Vector3.UP, -1.0 * rock.x) * Quaternion(Vector3.RIGHT, 0.85 * rock.x - 0.13 * brace) # right shoulder driven back, chest after it
 	if sit > 0: trunk = Quaternion(Vector3.RIGHT, -0.04)
+	if jar.length() > 0.002: trunk = Quaternion(jar.normalized(), minf(jar.length(), 0.6)) * trunk
 	if gliding: trunk = trunk.slerp(Quaternion(Vector3.RIGHT, -0.40), air)
+	if doing == 1: trunk = trunk * Quaternion(Vector3.RIGHT, -0.62 * sin(clampf((pull - 0.30) / 0.62, 0, 1) * PI)) # folds over the edge
+	elif air > 0.0 and not gliding: trunk = trunk * Quaternion(Vector3.RIGHT, (-0.22 * smoothstep(1.0, -1.0, absf(rising) - 2.0) + 0.10 * smoothstep(3.0, 5.5, rising)) * air)
 	var chest_basis := tip * Basis(trunk) * Basis(Vector3.RIGHT, -knees * 0.80)
 	var spine := pelvis_turn.slerp(chest_basis, 0.45)
 	var chest := Transform3D(chest_basis, hips + spine * (CHEST - Vector3(0, body.pelvis, 0)))
 	part.chest.transform = chest
 	var neck := chest * (HEAD - CHEST + Vector3(0, -0.026, 0))
 	var gaze := Quaternion(pose.turn[Motion.HEAD]).slerp(Quaternion.IDENTITY, 0.65 if armed else 0.25) * Quaternion(Vector3.RIGHT, clampf(tilt, -0.7, 0.7) * 0.85 - knees * 0.7 * squat(land_t / land_len * 1.35))
+	gaze = gaze * Quaternion(Vector3.RIGHT, 0.45 * rock.x - 0.05 * brace)
+	if jar.length() > 0.002: gaze = Quaternion(jar.normalized(), minf(jar.length() * 1.3, 0.7)) * gaze
 	if not alive: gaze = pose.turn[Motion.HEAD]
 	part.head.transform = Transform3D(Basis(gaze), neck)
 	# --- legs
@@ -433,8 +482,25 @@ func show_state(vel: Vector3, facing: float, tilt: float, grounded: bool, glidin
 			ankle = Vector3(side * 0.12, 0.10 + body.ankle, -0.62 + 0.04 * side)
 			knee = Vector3(side * 0.20, 0.7, -0.5)
 			sole = Basis(Vector3.RIGHT, 0.35)
-		if busy > 0: # knees up in turn, soles against the wall
-			var step := sin(climb_beat + i * PI) if doing == 2 else (0.9 if i == 0 else -0.2)
+		if air > 0.0 and not gliding and busy == 0.0: # legs of a jump: drive off, tuck, reach for the ground
+			var off := smoothstep(2.5, 5.5, rising)
+			var reach := smoothstep(-1.5, -5.5, rising)
+			var tuck := (1.0 - off) * (1.0 - reach)
+			var lead := 1.0 if i == 0 else 0.0
+			var spot := Vector3(side * 0.15, 0.02, 0.10 + 0.26 * (1.0 - lead)) * off + Vector3(side * 0.16, 0.30 + 0.16 * lead, -0.10 + 0.24 * (1.0 - lead)) * tuck + Vector3(side * 0.18, 0.06 + 0.05 * lead, -0.20 * lead + 0.05) * reach
+			ankle = ankle.lerp(spot + Vector3(0, body.ankle, 0), air)
+			knee = knee.lerp(Vector3(side * 0.22, 0.75 + 0.25 * tuck, -0.55), air)
+			sole = Basis(Quaternion(sole.orthonormalized()).slerp(Quaternion(Vector3.RIGHT, -0.75 * off - 0.35 * tuck + 0.12 * reach), air))
+		if busy > 0 and doing != 2: # over an edge: drive off both feet, scrabble at the wall, one foot up on top, then the other
+			var rim: float = ledge_up / SCALE + body.ankle
+			var climbed := smoothstep(0.50, 0.68, pull) if i == 1 else smoothstep(0.72, 0.92, pull)
+			var kick := sin(clampf((pull - 0.18) / 0.36, 0, 1) * TAU * 1.5 + i * PI)
+			var hanging := Vector3(side * 0.17, body.ankle + 0.10 + 0.13 * kick * smoothstep(0.16, 0.26, pull), lerpf(0.12, -0.24, smoothstep(0.10, 0.30, pull)))
+			ankle = ankle.lerp(hanging.lerp(Vector3(side * 0.17, clampf(rim, body.ankle, 1.0), -0.34 if i == 1 else -0.05), climbed), busy)
+			knee = knee.lerp(Vector3(side * 0.38, 0.95, -0.7), busy)
+			sole = Basis(Quaternion(sole.orthonormalized()).slerp(Quaternion(Vector3.RIGHT, lerpf(-0.55, 0.0, climbed)), busy))
+		elif busy > 0: # knees up in turn, soles against the wall
+			var step := sin(climb_beat + i * PI)
 			ankle = ankle.lerp(Vector3(side * 0.17, 0.32 + step * 0.20 + body.ankle, -0.20 - step * 0.05), busy)
 			knee = knee.lerp(Vector3(side * 0.35, 0.85, -0.6), busy)
 			sole = Basis(Quaternion(sole.orthonormalized()).slerp(Quaternion(Vector3.RIGHT, 0.15), busy))
@@ -461,7 +527,7 @@ func show_state(vel: Vector3, facing: float, tilt: float, grounded: bool, glidin
 	var grip_r := Transform3D(Basis(Vector3.RIGHT, PI / 2), Vector3(0.030, -0.015, 0.112))
 	var sink := hips - Vector3(0, body.pelvis - 0.030, 0)
 	var hold_at := Vector3(0.135, 1.425, -0.440 + (0.05 if gun == 0 else 0.0) * -1.6)
-	var aim := Transform3D(Basis.from_euler(Vector3(tilt + kickback * 0.05, 0, 0)), Vector3(0, 1.50, 0)) * Transform3D(Basis.IDENTITY, hold_at - Vector3(0, 1.50, 0) + Vector3(0, 0, kickback * 0.045))
+	var aim := Transform3D(Basis.from_euler(Vector3(tilt + clampf(gun_up.x, -0.05, 0.40), gun_side.x, gun_side.x * 1.4)), Vector3(0, 1.50, 0)) * Transform3D(Basis.IDENTITY, hold_at - Vector3(0, 1.50, 0) + Vector3(0, gun_up.x * 0.06, clampf(gun_back.x, -0.03, 0.17)))
 	aim.origin += Vector3(sink.x * 0.6, sink.y * lerpf(1.0, 0.75, to_jog) - low_amt * 0.02, sink.z - low_amt * 0.03)
 	var level := chest_basis.orthonormalized().slerp(Basis(Vector3.UP, chest_basis.get_euler().y), 0.65) # the arms make up for most of the stoop
 	var hang := Transform3D(level * Basis.from_euler(Vector3(-0.34, 0.55, 0.10)), chest * (Vector3(0.150, 1.270, -0.345) - CHEST)) # both hands on it, muzzle low
@@ -490,7 +556,10 @@ func show_state(vel: Vector3, facing: float, tilt: float, grounded: bool, glidin
 		for i in 2:
 			var side: float = [-1.0, 1.0][i]
 			var up := sin(climb_beat + i * PI) if doing == 2 else 0.0
-			var grip := Transform3D(Basis(Vector3.RIGHT, PI * 0.95), Vector3(side * 0.20, clampf(1.95 + up * 0.22 - pull * 1.15, 0.75, 2.2), -0.40))
+			var grip := Transform3D(Basis(Vector3.RIGHT, PI * 0.95), Vector3(side * 0.20, clampf(1.95 + up * 0.22, 0.75, 2.2), -0.40))
+			if doing != 2: # hands stay on the edge while the body goes up past them, then push it down
+				var edge_y := clampf(ledge_up / SCALE + 0.05, 0.45, 2.25)
+				grip = Transform3D(Basis(Vector3.RIGHT, lerpf(PI * 0.95, PI * 0.5, smoothstep(1.5, 0.9, edge_y))), Vector3(side * 0.27, edge_y, -0.46))
 			if i == 0: left = left.interpolate_with(grip, busy)
 			else: right = right.interpolate_with(grip, busy)
 	if sit > 0: # hands on the wheel
@@ -512,9 +581,8 @@ func show_state(vel: Vector3, facing: float, tilt: float, grounded: bool, glidin
 		if gun >= 0:
 			muzzle.position = MUZZLES[gun]
 			add_on.visible = fits & Rules.SCOPE != 0
-			add_on.position = Vector3(0, [0.125, 0.15, 0.20, 0.15, 0.15, 0.135, 0.165][gun], -0.02)
+			add_on.position = Vector3(0, [0.125, 0.15, 0.20, 0.15, 0.15, 0.135, 0.165, 0.16, 0.225, 0.16, 0.13, 0.165][gun], -0.02)
 			can.visible = fits & Rules.QUIET != 0
 			can.position = muzzle.position + Vector3(0, 0, -0.07)
 			if can.visible: muzzle.position.z -= 0.17
-	flash.light_energy = move_toward(flash.light_energy, 0, dt * 60)
-	if down >= 1.0: sail.visible = false
+	flash.light_energy = move_toward(flash.light_energy, 0, dt * 130)

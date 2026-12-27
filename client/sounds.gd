@@ -23,10 +23,51 @@ static func pick(prefix: String, n: int, vary := 1.05) -> AudioStreamRandomizer:
 	r.random_volume_offset_db = 1.0
 	return r
 
+# Shots go through a bus of their own that squeezes them together, a second one that rings like a room; the ambience ducks under them.
+static func _mixer() -> void:
+	if AudioServer.get_bus_index("Guns") >= 0: return
+	AudioServer.add_bus_effect(0, AudioEffectHardLimiter.new())
+	for n in ["Guns", "Room", "Air"]:
+		AudioServer.add_bus()
+		AudioServer.set_bus_name(AudioServer.bus_count - 1, n)
+	var press := AudioEffectCompressor.new()
+	press.threshold = -5.0
+	press.ratio = 2.0
+	press.attack_us = 2000.0 # its slowest: the first crack gets through
+	press.release_ms = 90.0
+	press.gain = 1.5
+	AudioServer.add_bus_effect(AudioServer.get_bus_index("Guns"), press)
+	var room := AudioServer.get_bus_index("Room")
+	AudioServer.set_bus_send(room, "Guns")
+	var ring := AudioEffectReverb.new()
+	ring.room_size = 0.42
+	ring.damping = 0.35
+	ring.wet = 0.32
+	ring.dry = 0.95
+	ring.hipass = 0.05
+	AudioServer.add_bus_effect(room, ring)
+	var duck := AudioEffectCompressor.new()
+	duck.sidechain = "Guns"
+	duck.threshold = -30.0
+	duck.ratio = 6.0
+	duck.attack_us = 800.0
+	duck.release_ms = 380.0
+	AudioServer.add_bus_effect(AudioServer.get_bus_index("Air"), duck)
+
+# Decibels for a gun fired by this player: light ones hold back so that heavy ones can be heavy
+static func level(gun: Dictionary) -> float: return lerpf(-12.5, 1.5, smoothstep(0.22, 0.85, Avatar.shove(gun))) + minf((gun.big - 1.0) * 8.0, 0.5)
+
 static func load_all() -> void:
 	if not bank.is_empty(): return
-	for g in Rules.GUNS.size(): bank["g%d" % g] = pick("g%d" % g, 3)
-	bank["quiet"] = load("res://assets/sounds/quiet.wav")
+	_mixer()
+	for g in Rules.GUNS.size(): # made by art/sound/guns.py: close by, and from streets away
+		bank["g%d" % g] = pick("g%d" % g, 3, 1.03)
+		bank["f%d" % g] = load("res://assets/sounds/f%d.wav" % g)
+	for n in ["quiet", "tail_s", "tail_m", "tail_l"]: bank[n] = load("res://assets/sounds/%s.wav" % n)
+	for n in ["brake", "chime", "gates"]: bank[n] = load("res://assets/sounds/%s.wav" % n) # art/sound/trains.py
+	bank["train"] = (load("res://assets/sounds/train.wav") as AudioStreamWAV).duplicate()
+	bank["train"].loop_mode = AudioStreamWAV.LOOP_FORWARD
+	bank["train"].loop_end = int(bank["train"].get_length() * bank["train"].mix_rate)
 	bank["step"] = pick("step", 8, 1.12)
 	var lp := [0.0, 0.0]
 	bank["boom"] = make(2.4, func(t):
@@ -58,6 +99,20 @@ static func load_all() -> void:
 	bank["tread"] = make(0.34, func(t): # a dull thump with a rattle of loose plates
 		td[0] = lerpf(td[0], randf_range(-1, 1), 0.05 + 0.4 * exp(-t * 60.0))
 		return tanh((sin(TAU * (52.0 * t + 0.9 * (1.0 - exp(-t * 45.0)))) * exp(-t * 17.0) * 1.3 + td[0] * exp(-t * 22.0) * 1.8 + (sin(TAU * 730 * t) + sin(TAU * 1130 * t)) * exp(-absf(t - 0.035) * 75.0) * 0.07) * 1.2) * 0.85)
+	bank["strain"] = make(0.42, func(t): # servos taking the load, then letting go
+		var f: float = 170.0 * t + 260.0 * t * t
+		return (sin(TAU * f) * 0.5 + sin(TAU * f * 3.02) * 0.22 + sin(TAU * f * 7.1) * 0.08) * sin(PI * clampf(t / 0.42, 0, 1)) * 0.5 + randf_range(-1, 1) * exp(-absf(t - 0.30) * 40.0) * 0.12)
+	bank["latch"] = make(0.5, func(t): # handle, then hinges
+		return randf_range(-1, 1) * exp(-t * 110.0) * 0.5 + sin(TAU * 900 * t) * exp(-t * 70.0) * 0.25 + sin(TAU * (210.0 * t + 9.0 * sin(t * 23.0))) * exp(-absf(t - 0.22) * 14.0) * 0.07)
+	bank["shut"] = make(0.4, func(t): return (sin(TAU * 105 * t) * 0.8 + randf_range(-1, 1) * 0.4) * exp(-t * 38.0) + randf_range(-1, 1) * exp(-absf(t - 0.05) * 160.0) * 0.4)
+	var gl := [0.0]
+	bank["glide"] = make(0.7, func(t):
+		gl[0] = lerpf(gl[0], randf_range(-1, 1), 0.25)
+		return (gl[0] * 0.5 + sin(TAU * (240.0 + 60.0 * sin(t * 4.5)) * t) * 0.10) * sin(PI * clampf(t / 0.7, 0, 1)) + randf_range(-1, 1) * exp(-absf(t - 0.62) * 90.0) * 0.3)
+	var cn := [0.0]
+	bank["canopy"] = make(0.9, func(t): # cloth cracking open, then rushing air
+		cn[0] = lerpf(cn[0], randf_range(-1, 1), 0.08 + 0.5 * exp(-absf(t - 0.16) * 18.0))
+		return tanh(cn[0] * (exp(-absf(t - 0.16) * 14.0) * 3.0 + exp(-t * 3.0) * 0.9 * minf(t * 8.0, 1.0)) + sin(TAU * 70.0 * t) * exp(-absf(t - 0.17) * 30.0) * 0.8) * 0.8)
 	var cr := [0.0]
 	bank["crash"] = make(0.9, func(t):
 		cr[0] = lerpf(cr[0], randf_range(-1, 1), 0.35)

@@ -14,18 +14,28 @@ func _run() -> void:
 	var map := 0
 	for q in OS.get_cmdline_user_args(): if q.begins_with("map="): map = int(q.trim_prefix("map="))
 	var kinds := {}
-	var tally := {"doors": [0, 0], "flights": [0, 0], "decks": [0, 0]}
+	var tally := {"doors": [0, 0], "shut": [0, 0], "flights": [0, 0], "decks": [0, 0]}
 	for sd in [5, 11, 23, 42, 101, 202, 303, 404, 505, 606, 7777, 88888, 123456, 430699, 999999, 1]:
 		var a := Arena.new(); a.map = map; root.add_child(a); a.build(sd)
 		p = Pawn.new(); root.add_child(p); p.gliding = false
 		for i in 3: await physics_frame
 		for h in a.houses:
 			var t: Transform3D = h.t
-			for d: Transform3D in h.doors:
-				p.position = d * Vector3(0, 0.1, 1.7); p.velocity = Vector3.ZERO
+			for d: Transform3D in h.doors + h.get("inner", []):
+				var room := 1.7 if h.doors.has(d) else 1.0 # a corridor leaves less of a run-up
+				p.position = d * Vector3(0, 0.1, room); p.velocity = Vector3.ZERO
 				tally.doors[1] += 1
+				var way := d.basis.z
+				var q := a.door_near(p.position, atan2(way.x, way.z))
+				if q[0] >= 0: # shut, it must stop a robot and a bullet; used, it must let both by
+					tally.shut[1] += 1
+					var held := not go(d * Vector3(0, 0, -1.3), 0.7) and not p.ray(d * Vector3(0.3, 1.2, room - 0.2), d * Vector3(0.3, 1.2, -0.3), 3).is_empty()
+					if held: tally.shut[0] += 1
+					else: print("DOOR does not hold, seed %d %s" % [sd, d.origin])
+					a.set_door(q[0], a.door_next(q[0], p.position, []))
+				elif h.get("plan", "") not in ["garage", "firehouse"]: print("DOOR out of reach seed %d %s" % [sd, d.origin])
 				if go(d * Vector3(0, 0, -1.3), 3.0): tally.doors[0] += 1
-				else: print("DOOR blocked seed %d house at %s, stopped at %s" % [sd, t.origin, d.affine_inverse() * p.position])
+				else: print("DOOR blocked seed %d %s %.1f at %s, stopped at %s" % [sd, h.get("plan", "house"), h.w, t.affine_inverse() * d.origin, d.affine_inverse() * p.position])
 			for q in h.get("flights", []): # buildings with their own plan
 				var foot: Vector3 = q[0]
 				var head: Vector3 = q[1]

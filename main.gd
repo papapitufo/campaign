@@ -34,6 +34,8 @@ func _ready() -> void:
 		sv.solo = args.has("solo")
 		sv.handy = args.has("handy")
 		sv.test_fall = args.has("fall")
+		sv.test_door = args.has("doorstep")
+		sv.test_ride = int(args.get("ride", "-1"))
 		sv.map = clampi(int(args.get("map", "0")), 0, 2)
 		sv.level = clampi(int(args.get("bots", "0")), 0, 2)
 		net.owner_obj = sv
@@ -315,7 +317,7 @@ func _connect(host: String, port: int) -> void:
 	add_child(game)
 	_upscale(get_viewport(), quality)
 	_resume()
-	game.hud.say("Loading", 3)
+	game.hud.say("Loading" if FileAccess.file_exists(Game.WARMED) else "Preparing the city. The first time takes a minute or two", 200)
 	_dial()
 
 # Draw fewer pixels and rebuild the rest from earlier frames: MetalFX on Macs, FSR 2 elsewhere.
@@ -329,7 +331,7 @@ func _dial() -> void:
 	if e.create_client(target[0], target[1]) != OK: _leave("That address did not work.")
 	else:
 		multiplayer.multiplayer_peer = e
-		e.get_peer(1).set_timeout(0, 60000, 90000) # do not hang up while the map loads
+		e.get_peer(1).set_timeout(0, 180000, 240000) # do not hang up while the map loads
 
 func _retry() -> void:
 	tries += 1
@@ -395,6 +397,67 @@ func _smooth_test(dt: float, _t: float) -> void:
 		worst.sort()
 		print("SMOOTH frame-to-frame speed error: typical %.1f%%, 1 in 20 frames %.1f%%, 1 in 100 %.1f%%" % [worst[100] * 100, worst[190] * 100, worst[198] * 100])
 
+# Back and forth through one door: open it, go through, turn round, shut it, open it again
+var passes := 0
+var side := 1.0
+func _door_test(t: float) -> void:
+	var p := game.pawn
+	for b in [JOY_BUTTON_A, JOY_BUTTON_B, JOY_BUTTON_RIGHT_SHOULDER, JOY_BUTTON_LEFT_STICK]: _pad_button(b, false)
+	for a in [JOY_AXIS_LEFT_X, JOY_AXIS_LEFT_Y, JOY_AXIS_RIGHT_X, JOY_AXIS_TRIGGER_RIGHT, JOY_AXIS_TRIGGER_LEFT]: _pad_axis(a, 0.0)
+	_pad_button(JOY_BUTTON_X, false)
+	if p == null or p.gliding or t > float(args.get("secs", "60")) - 3.0: return
+	var d: Dictionary = game.arena.doors[game.arena.doors.size() / 2]
+	var q: Vector3 = (d.o as Transform3D).affine_inverse() * p.position
+	var part := fmod(t, 5.0)
+	var to: Vector3 = d.o * Vector3(0, 0, -1.5 * side) if part > 1.0 and part < 3.2 else d.o * Vector3(0, 0, 0)
+	game.yaw = atan2(-(to.x - p.position.x), -(to.z - p.position.z))
+	if part < 1.0: _pad_button(JOY_BUTTON_X, d.state == 0 and part > 0.4 and part < 0.6)
+	elif part < 3.2: _pad_axis(JOY_AXIS_LEFT_Y, -1.0 if q.z * side > -1.3 else 0.0)
+	elif part < 4.2: _pad_button(JOY_BUTTON_X, d.state != 0 and part > 3.6 and part < 3.8)
+	elif q.z * side < -1.0:
+		side = -side
+		passes += 1
+
+# Waits on a platform, takes the train two stops walking about inside, gets off, and takes the next one
+var stops := 0
+var aboard := 0
+var off := 0
+var since := 0 # stops passed on this ride
+var was_moving := false
+func _ride_test(t: float) -> void:
+	var p := game.pawn
+	for b in [JOY_BUTTON_A, JOY_BUTTON_B, JOY_BUTTON_X, JOY_BUTTON_RIGHT_SHOULDER, JOY_BUTTON_LEFT_STICK]: _pad_button(b, false)
+	for a in [JOY_AXIS_LEFT_X, JOY_AXIS_LEFT_Y, JOY_AXIS_RIGHT_X, JOY_AXIS_TRIGGER_RIGHT, JOY_AXIS_TRIGGER_LEFT]: _pad_axis(a, 0.0)
+	if p == null or p.gliding or not game.own.get("alive", false): return
+	var n := int(args.ride)
+	var q := Rail.at(n, game.now)
+	var walk := func(to: Vector3) -> void:
+		var d := to - p.position
+		if Vector2(d.x, d.z).length() < 0.25: return
+		game.yaw = atan2(-d.x, -d.z)
+		_pad_axis(JOY_AXIS_LEFT_Y, -0.9)
+	var gate := Vector3(0, 0, 99)
+	for g in Rail.GATES: if absf(q[0] + g - p.position.z) < absf(gate.z - p.position.z): gate = Vector3(Rail.mid(n), 0, q[0] + g)
+	var out := Vector3(Rail.side(n) * 2.7, 0, 0)
+	if p.ride < 0:
+		if was_moving: off += 1
+		was_moving = false
+		since = 0
+		if q[2] > 0.8 and absf(q[0] - p.position.z) < 14.0 and game.now > 0: walk.call(gate if absf(p.position.z - gate.z) < 0.4 else gate + out)
+		else: walk.call(Vector3(Rail.mid(n), 0, roundf((p.position.z + 88.0) / 80.0) * 80.0 - 88.0 - 3.4) + out)
+	else:
+		if not was_moving: aboard += 1
+		was_moving = true
+		if q[1] != 0.0:
+			since = maxi(since, 0) if since >= 0 else -since
+			game.yaw = PI * 0.5 + sin(t * 0.8) * 1.2
+			_pad_axis(JOY_AXIS_LEFT_X, sin(t * 1.7) * 0.8)
+			_pad_axis(JOY_AXIS_LEFT_Y, cos(t * 1.1) * 0.8)
+			if since == stops_seen: since += 1; stops += 1
+		elif q[2] > 0.8 and since >= 2: walk.call(gate if absf(p.position.z - gate.z) > 0.4 else gate + out)
+		else: stops_seen = since
+var stops_seen := 0
+
 # Walks to the nearest car, gets in, drives about, gets out, looks through the weapon wheel, and so on
 func _drive_test(t: float) -> void:
 	var p := game.pawn
@@ -448,6 +511,8 @@ func _process(dt: float) -> void:
 	_pad_button(JOY_BUTTON_LEFT_STICK, fmod(t, 4) < 0.1)
 	if args.has("drive") and game.pawn and game.own.get("alive", false) and not game.pawn.gliding: _drive_test(t)
 	if args.has("smooth"): _smooth_test(dt, t)
+	if args.has("doorstep"): _door_test(t)
+	if args.has("ride"): _ride_test(t)
 	if args.has("fall"): # keep still and watch from the side
 		_pad_axis(JOY_AXIS_LEFT_Y, 0.0)
 		_pad_axis(JOY_AXIS_LEFT_X, 0.0)
@@ -481,4 +546,6 @@ func _process(dt: float) -> void:
 		_pad_button(JOY_BUTTON_A, true)
 	if t > float(args.get("secs", "60")):
 		print("CLIENT pad=%s snaps=%d fixes=%d worst=%.2fm shots=%d hits=%d matches=%d fps=%d size=%s pos=%s alive=%s" % [game.controls.using_pad, game.stats.snaps, game.stats.fixes, game.stats.worst, game.stats.shots, game.stats.hits, game.stats.matches, Engine.get_frames_per_second(), get_viewport().get_texture().get_size(), game.pawn.position if game.pawn else null, game.own.get("alive")])
+		if args.has("ride"): print("RIDE stops %d, times aboard %d, times off %d" % [stops, aboard, off])
+		if args.has("doorstep"): print("DOORS client: open %s, walked through %d times" % [range(game.arena.doors.size()).filter(func(i): return game.arena.doors[i].state != 0), passes])
 		get_tree().quit()

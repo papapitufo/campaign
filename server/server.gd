@@ -27,6 +27,8 @@ var fixed_seed := 0
 var round_no := 0 # stamped on snapshots so late ones from an old match are ignored
 var map := 0 # 0 harbour, 1 Meridian, 2 in turn
 var test_fall := false
+var test_door := false
+var test_ride := -1 # and beside the platform of this train
 var handy := false # for tests: people start beside a car with some of everything
 var level := 0 # bot difficulty: 0 easy, 1 normal, 2 hard
 var stats := {"shots": 0, "hits": 0, "max_ms": 0.0, "sum_ms": 0.0, "ticks": 0, "burned": 0}
@@ -65,8 +67,13 @@ func start_match() -> void:
 	arena.build(sd)
 	zone = Zone.new(sd, arena)
 	for s in arena.loot_spots:
-		var roll := rng.randf()
-		var gun := 2 if roll < 0.22 else (1 if roll < 0.38 else (5 if roll < 0.56 else (6 if roll < 0.68 else (3 if roll < 0.86 else 4))))
+		var gun := 2
+		var roll := rng.randi() % 100
+		for k in Rules.FINDS:
+			roll -= Rules.FINDS[k]
+			if roll < 0:
+				gun = k
+				break
 		var indoors := arena.inside.any(func(q): return q[0] == s)
 		_drop(gun, s, Rules.GUNS[gun].mag, Rules.GUNS[gun].res / 2, indoors)
 		_drop(_extra(), s + Vector3(rng.randf_range(-0.6, 0.6), 0, rng.randf_range(0.5, 0.8)), 0, 0, indoors)
@@ -96,13 +103,19 @@ func start_match() -> void:
 			p.yaw = PI
 			if test_fall: # and straight down onto the road from high up
 				p.position = Vector3(-10, 24, 60)
+			if test_ride >= 0:
+				p.position = Vector3(Rail.mid(test_ride) + Rail.side(test_ride) * 2.7, Rail.level(test_ride) + 0.1, Rail.STOPS[1] - 3.4)
+			if test_door:
+				var o: Transform3D = arena.doors[arena.doors.size() / 2].o
+				p.position = o * Vector3(0, 0.1, 1.5)
+				p.yaw = atan2(o.basis.z.x, o.basis.z.z)
 			p.slots = [[0, 12, 48, 0], [2, 30, 90, 9], [4, 5, 15, 0], [1, 5, 20, 0], [6, 60, 60, 2], [-1, 0, 0, 0]]
 			p.bombs = [2, 1, 3, 1]
 			p.hp = 62
 			p.kits = 1
 	running = true
 	waiting = people.keys()
-	patience = 60.0
+	patience = 170.0
 	if people.size() > 0: time = -6.0
 	for peer in people: _send_match(peer, sd)
 	print("MATCH seed=%d map=%d humans=%d" % [sd, arena.map, people.size()])
@@ -127,7 +140,9 @@ func _send_match(peer: int, sd: int) -> void:
 	for k in loot: l.append([k, loot[k][0], loot[k][1]])
 	var moved := []
 	for c in arena.cars.list: if c.moved or c.hp < Cars.KINDS[c.kind].hp: moved.append(_car_state(c))
-	net.s_event.rpc_id(peer, "match", [sd, mine, who, l, time, round_no, arena.map, moved])
+	var ajar := []
+	for i in arena.doors.size(): if arena.doors[i].state != 0: ajar.append([i, arena.doors[i].state])
+	net.s_event.rpc_id(peer, "match", [sd, mine, who, l, time, round_no, arena.map, moved, ajar])
 
 func _car_state(c: Dictionary) -> Array: return [c.id, c.driver, c.t, c.hp]
 
@@ -157,7 +172,7 @@ func on_join(peer: int, title: String, version: int, look: int, paint: int) -> v
 	title = title.strip_edges().left(16)
 	people[peer] = [title if title != "" else "Drifter", clampi(look, 0, 2), clampi(paint, 0, 5)]
 	print("JOIN ", peer)
-	(multiplayer.multiplayer_peer as ENetMultiplayerPeer).get_peer(peer).set_timeout(0, 60000, 90000) # survive slow loading
+	(multiplayer.multiplayer_peer as ENetMultiplayerPeer).get_peer(peer).set_timeout(0, 180000, 240000) # survive slow loading
 	if not running or people.size() == 1 or time < 45.0: start_match()
 	else: _send_match(peer, get_meta("seed")) # watches until the next match
 
@@ -171,6 +186,7 @@ func _left(peer: int) -> void:
 		if p.peer == peer:
 			p.peer = 0
 			p.brain = Bot.new(self, p, rng.randi()) # a bot takes over
+	if test_door: print("DOORS server: used %d times, open %s" % [stats.get("doors", 0), range(arena.doors.size()).filter(func(i): return arena.doors[i].state != 0)])
 	print("LEFT ", peer)
 
 func on_input(peer: int, data: PackedFloat32Array) -> void:
@@ -223,9 +239,10 @@ func _physics_process(dt: float) -> void:
 		if p.car >= 0: _at_wheel(p)
 		if p.alive and tick % 30 == 0 and zone.outside(p.position, time) > 0:
 			_hurt(p, zone.damage(time) * 0.5, null, -1, p.position)
+	if arena.rail: arena.rail.move(time)
 	var now := {}
 	for p: Pawn in pawns.values():
-		if p.alive and not p.gliding: now[p.id] = [p.feet(), p.crouched or p.car >= 0, p.lean()]
+		if p.alive and not p.gliding: now[p.id] = [p.feet() if p.ride < 0 else Rail.seen(p, time), p.crouched or p.car >= 0, p.lean()]
 	trail.append([time, now])
 	if trail.size() > 30: trail.pop_front()
 	_fly(dt)
@@ -243,7 +260,12 @@ func _physics_process(dt: float) -> void:
 	stats.ticks += 1
 
 func _run(p: Pawn, i: PackedFloat32Array) -> void:
+	if absf(i[6] - time) > 0.6: i[6] = time # nobody rides on a clock of their own
 	p.step(i)
+	if p.rammed > 0:
+		_hurt(p, 500.0, null, 112, p.position)
+		p.rammed = 0.0
+		if not p.alive: return
 	_act(p, i)
 	p.prev = int(i[5])
 
@@ -292,7 +314,7 @@ func _act(p: Pawn, i: PackedFloat32Array) -> void:
 		if to != p.slot and p.slots[to][0] >= 0:
 			_hold(p, to)
 			return
-	if pressed & Rules.USE and not _take_gun(p): _get_in(p)
+	if pressed & Rules.USE and not _use_door(p) and not _take_gun(p): _get_in(p)
 	if p.car >= 0: return
 	var wants: bool = (b if gun.auto else pressed) & Rules.FIRE != 0
 	if (pressed & Rules.RELOAD or (wants and s[1] == 0)) and p.reload_left <= 0 and s[1] < gun.mag and s[2] > 0:
@@ -415,6 +437,11 @@ func _blast(at: Vector3, radius: float, most: float, by: Pawn, code: int, from_c
 		if by != null and v != by: by.dealt += minf(harm, v.hp)
 		_hurt(v, harm, by, code, at)
 		if by != null and by.peer != 0 and v != by: net.s_event.rpc_id(by.peer, "hit", [harm, false, not v.alive])
+	for i in arena.doors.size(): # blown open, away from the blast
+		var o: Transform3D = arena.doors[i].o
+		if arena.doors[i].state == 0 and (o * Vector3(0, 1.1, 0)).distance_to(at) < radius * 0.5:
+			arena.set_door(i, 1 if (o.affine_inverse() * at).z > 0 else 2)
+			tell("door", [i, arena.doors[i].state, 0])
 	for c in arena.cars.list:
 		var d: float = c.t.origin.distance_to(at)
 		if c.hp > 0 and d < radius + 1.5: _dent(c, most * 3.2 * (1.0 - d / (radius + 1.5)), by)
@@ -459,6 +486,18 @@ func _take(p: Pawn, k: int) -> void:
 	if p.peer != 0: net.s_event.rpc_id(p.peer, "got", [loot[k][0]])
 	loot.erase(k)
 	tell("loot-", [k])
+
+# A door in front of it goes before a gun lying further off
+func _use_door(p: Pawn) -> bool:
+	var q := arena.door_near(p.position, p.yaw)
+	if q[0] < 0: return false
+	for k in loot: if loot[k][0] < 100 and p.position.distance_to(loot[k][1]) < minf(q[1], 2.4): return false
+	var to := arena.door_next(q[0], p.position, pawns.values().filter(func(v): return v.alive).map(func(v): return v.position))
+	if to >= 0:
+		arena.set_door(q[0], to)
+		stats.doors = stats.get("doors", 0) + 1
+	tell("door", [q[0], arena.doors[q[0]].state, p.id])
+	return true
 
 func _take_gun(p: Pawn) -> bool:
 	var best := 0
@@ -658,10 +697,11 @@ func _snapshots() -> void:
 				p.climb_left, p.climb_time, p.climb_from.x, p.climb_from.y, p.climb_from.z, p.climb_to.x, p.climb_to.y, p.climb_to.z, p.slide_rest,
 				p.car, p.car_yaw, arena.cars.list[p.car].hp / Cars.KINDS[arena.cars.list[p.car].kind].hp if p.car >= 0 else 0.0]))
 			for s in p.slots: o.append_array(PackedFloat32Array(s))
-			o.append_array(PackedFloat32Array([p.land, p.land_time]))
+			o.append_array(PackedFloat32Array([p.land, p.land_time, p.ride, p.ride_t]))
 		for q: Pawn in pawns.values():
 			if q == p or not q.alive: continue
 			if p != null and p.alive and q.position.distance_to(at) > 260: continue # never reveal far players
-			var f := int(q.grounded) | int(q.gliding) << 1 | int(q.crouched) << 2 | int(q.aiming) << 3 | int(q.reload_left > 0) << 4 | int(q.climb_left > 0) << 5 | int(q.on_ladder) << 6 | q.heft << 7
-			o.append_array(PackedFloat32Array([q.id, q.position.x, q.position.y, q.position.z, q.yaw, q.pitch, f, q.slots[q.slot][0] + q.slots[q.slot][3] * 16, q.car, q.car_yaw]))
+			var f := int(q.grounded) | int(q.gliding) << 1 | int(q.crouched) << 2 | int(q.aiming) << 3 | int(q.reload_left > 0) << 4 | int(q.climb_left > 0) << 5 | int(q.on_ladder) << 6 | q.heft << 7 | (int(15.0 * clampf(1.0 - q.climb_left / q.climb_time, 0, 1)) << 9 if q.climb_left > 0 else 0) | (q.ride + 1) << 13
+			var there := Rail.seen(q, time) # everybody else is told where the train has got to
+			o.append_array(PackedFloat32Array([q.id, there.x, there.y, there.z, q.yaw, q.pitch, f, q.slots[q.slot][0] + q.slots[q.slot][3] * 16, q.car, q.car_yaw]))
 		net.s_snap.rpc_id(peer, o)

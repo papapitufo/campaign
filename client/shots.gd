@@ -4,10 +4,11 @@ extends Node3D
 # Purely visual: rounds here fly by the same rules as on the server, but only the server decides hits.
 const GRAVITY := 11.0
 var game: Node
-var rounds: Array = [] # [position, velocity, metres flown, shooter, pellet?, already whizzed past]
+var rounds: Array = [] # [position, velocity, metres flown, shooter, pellet?, already whizzed past, how hard the gun shoves]
 var bits := {} # batch name -> live particles [position, velocity, age, life, size, growth, colour, gravity, basis, floor]
+var wisp := 0.0
 var pools := {} # batch name -> MultiMesh
-const CAP := {"streak": 340, "smoke": 340, "flash": 40, "brass": 60, "mark": 90}
+const CAP := {"streak": 520, "smoke": 420, "flash": 60, "brass": 60, "mark": 90}
 
 func _ready() -> void:
 	if crack.is_empty(): crack = _cracks() # now, not at the first landing
@@ -81,13 +82,21 @@ func shoot(shooter: int, gun: Dictionary, g: int, from: Vector3, dirs: Array, si
 	var ahead: Vector3 = dirs[0]
 	var quiet: bool = gun.loud < 1.0
 	if show_flash:
-		var long: float = 0.42 * big
+		var p := Avatar.shove(gun)
+		var long: float = (0.62 + 0.42 * p) * big
 		if not quiet:
 			_bit("flash", from, Vector3.ZERO, 0.05, 1.0, 0.0, Color(randf(), 1.0, 0.0, 1.0), 0.0, _along(ahead) * Basis.from_scale(Vector3(long * 0.42, 1.0, long)))
-			_bit("flash", from + ahead * 0.03, Vector3.ZERO, 0.04, 1.0, 0.0, Color(randf(), 0.0, 0.0, 1.0), 0.0, Basis.from_scale(Vector3.ONE * 0.34 * big))
-		for k in 2: _bit("smoke", from + ahead * 0.1, ahead * randf_range(0.6, 1.8) + _rand() * 0.2 + Vector3.UP * 0.25, randf_range(0.35, 0.7), 0.09 * big, 0.55 * big, Color(0.62, 0.60, 0.57, 0.26))
-	_bit("brass", from - ahead * [0.2, 0.45, 0.5, 0.7, 0.9, 0.3, 0.6][g], side * randf_range(1.6, 2.6) + Vector3.UP * randf_range(1.2, 2.2), 1.6, [0.8, 1.7, 0.9, 1.3, 1.6, 0.7, 1.1][g], 0.0, Color.WHITE, GRAVITY, Basis.from_euler(_rand() * 3), feet)
-	for d: Vector3 in dirs: rounds.append([from, d * gun.speed, 0.0, shooter, dirs.size() > 1, false])
+			if p > 0.55: # gas thrown out sideways by the big ones
+				for k in [-1.0, 1.0]: _bit("flash", from - ahead * 0.04, Vector3.ZERO, 0.045, 1.0, 0.0, Color(randf(), 1.0, 0.0, 0.8), 0.0, _along((side * k + Vector3.UP * 0.25 + ahead * 0.35).normalized()) * Basis.from_scale(Vector3(long * 0.26, 1.0, long * 0.62)))
+			for k in int(2 + 9 * p): _bit("streak", from + ahead * 0.1, (ahead + _rand() * 0.30).normalized() * randf_range(9.0, 26.0) + Vector3.UP, randf_range(0.05, 0.16), 0.005, 0.0, Color(3.0, 1.6, 0.5, 1.0), GRAVITY)
+			if p > 0.55 and from.y - feet < 1.9: # dust jumps off the ground below the muzzle
+				for k in int(9 * p):
+					var a := randf() * TAU
+					_bit("smoke", Vector3(from.x, feet + 0.05, from.z) + ahead * 0.5 + Vector3(cos(a), 0, sin(a)) * 0.25, Vector3(cos(a), 0.22, sin(a)) * randf_range(0.8, 2.6) * p + ahead * 0.8, randf_range(0.5, 1.0), 0.22, 0.9, Color(0.48, 0.45, 0.41, 0.16))
+			_bit("flash", from + ahead * 0.03, Vector3.ZERO, 0.04, 1.0, 0.0, Color(randf(), 0.0, 0.0, 1.0), 0.0, Basis.from_scale(Vector3.ONE * (0.46 + 0.30 * p) * big))
+		for k in int(2 + 4 * p): _bit("smoke", from + ahead * 0.1, ahead * randf_range(0.6, 1.8) + _rand() * 0.2 + Vector3.UP * 0.25, randf_range(0.35, 0.7), 0.09 * big, 0.55 * big, Color(0.62, 0.60, 0.57, 0.26))
+	_bit("brass", from - ahead * [0.2, 0.45, 0.5, 0.7, 0.9, 0.3, 0.6, 0.6, 0.6, 0.55, 0.25, 0.45][g], side * randf_range(1.6, 2.6) + Vector3.UP * randf_range(1.2, 2.2), 1.6, [0.8, 1.7, 0.9, 1.3, 1.6, 0.7, 1.1, 1.0, 0.8, 1.4, 0.7, 1.7][g], 0.0, Color.WHITE, GRAVITY, Basis.from_euler(_rand() * 3), feet)
+	for d: Vector3 in dirs: rounds.append([from, d * gun.speed, 0.0, shooter, dirs.size() > 1, false, Avatar.shove(gun)])
 
 func explode(at: Vector3, big := 1.0) -> void:
 	for k in 5: _bit("flash", at + _rand() * 0.6 * big + Vector3.UP * 0.6, Vector3.ZERO, randf_range(0.08, 0.16), 1.0, 0.0, Color(randf(), 0.0, 0.0, 1.0), 0.0, Basis.from_scale(Vector3.ONE * randf_range(3.0, 5.5) * big))
@@ -110,22 +119,26 @@ func puff(at: Vector3, hard: float) -> void:
 # Where something heavy came down: broken ground, chunks thrown up round it, a ring of dust
 var holes: Array[Node3D] = []
 static var crack: Array = [] # colour and relief
-func crater(at: Vector3, hard: float) -> void:
+# drop: how many metres it fell. Under a storey only dust; then cracks, then a hole that grows with the height.
+func crater(at: Vector3, drop: float) -> void:
+	var hard := clampf(pow(maxf(drop - 0.6, 0.0) / 34.0, 0.62), 0, 1)
 	for k in int(8 + 34 * hard): # dust rolls outwards
 		var a := randf() * TAU
 		_bit("smoke", at + Vector3(cos(a), 0.12, sin(a)) * 0.35, Vector3(cos(a), 0.18, sin(a)) * randf_range(2.0, 3.5 + 4.5 * hard), randf_range(0.7, 1.1 + 1.2 * hard), randf_range(0.7, 1.4), randf_range(1.2, 2.2), Color(0.46, 0.43, 0.39, 0.13 + 0.12 * hard))
-	if hard < 0.18: return
+	if drop < 3.6: return
+	hard = clampf(pow((drop - 3.6) / 34.0, 0.7), 0.03, 1.0)
 	for k in int(26 * hard): _bit("streak", at + Vector3.UP * 0.1, (_rand() * Vector3(1, 0, 1) + Vector3.UP * randf_range(0.4, 1.2)).normalized() * randf_range(2.0, 7.0), randf_range(0.3, 0.8), 0.018, 0.0, Color(0.34, 0.32, 0.29, 1.0), GRAVITY * 1.4)
 	if crack.is_empty(): crack = _cracks()
 	var hole := Node3D.new()
 	add_child(hole)
 	hole.global_position = at
 	hole.rotation.y = randf() * TAU
-	var wide := lerpf(1.5, 3.6, hard)
+	var wide := lerpf(0.8, 6.0, hard)
 	var d := Decal.new()
 	d.texture_albedo = crack[0]
 	d.texture_normal = crack[1]
 	d.size = Vector3(wide, 0.7, wide)
+	d.albedo_mix = lerpf(0.55, 1.0, minf(hard * 3.0, 1.0))
 	d.upper_fade = 0.02
 	d.lower_fade = 0.02
 	d.normal_fade = 0.55
@@ -133,12 +146,13 @@ func crater(at: Vector3, hard: float) -> void:
 	d.distance_fade_begin = 45
 	hole.add_child(d)
 	var stone := Kit.shell(Color(0.30, 0.29, 0.27), 0.95, 0.0)
-	for k in int(5 + 13 * hard): # slabs of the surface, tipped up round the rim
-		var a := k * TAU / int(5 + 13 * hard) + randf_range(-0.15, 0.15)
+	var pieces := int(22 * hard + 1.5) if hard > 0.06 else 0
+	for k in pieces: # slabs of the surface, tipped up round the rim
+		var a := k * TAU / pieces + randf_range(-0.15, 0.15)
 		var out := wide * randf_range(0.21, 0.30)
 		var chunk := Kit.node(hole, Kit.block(Vector3(0.30, 0.09, 0.24), 0.012), Vector3(cos(a) * out, randf_range(0.0, 0.05), sin(a) * out))
 		chunk.material_override = stone
-		chunk.basis = Basis(Vector3.UP, -a + PI / 2) * Basis(Vector3.RIGHT, randf_range(0.25, 0.75)) * Basis.from_scale(Vector3.ONE * randf_range(0.45, 0.7 + 0.6 * hard))
+		chunk.basis = Basis(Vector3.UP, -a + PI / 2) * Basis(Vector3.RIGHT, randf_range(0.25, 0.75)) * Basis.from_scale(Vector3.ONE * randf_range(0.4, 0.6 + 1.4 * hard))
 		chunk.visibility_range_end = 50
 	holes.append(hole)
 	if holes.size() > 14: holes.pop_front().queue_free()
@@ -209,6 +223,7 @@ func _advance(r: Array, dt: float) -> bool:
 	var reach := long if wall.is_empty() else from.distance_to(wall.position)
 	var kind := 0 if wall.is_empty() else 1
 	var normal: Vector3 = -dir if wall.is_empty() else wall.normal
+	var hit: Avatar = null
 	for id in game.others: # a robot in the way gets sparks instead of dust
 		var o: Dictionary = game.others[id]
 		if id == r[3] or o.dead or not o.av.visible: continue
@@ -217,6 +232,7 @@ func _advance(r: Array, dt: float) -> bool:
 			reach = h[1]
 			kind = 2
 			normal = -dir
+			hit = o.av
 	var end := from + dir * reach
 	if end.y < Rules.SEA and from.y >= Rules.SEA:
 		end = from + (end - from) * ((from.y - Rules.SEA) / maxf(from.y - end.y, 0.001))
@@ -230,7 +246,9 @@ func _advance(r: Array, dt: float) -> bool:
 		if near.distance_to(ear) < 3.5 and near.distance_to(from) > 0.01:
 			r[5] = true
 			game.sound_at("whiz%d" % (randi() % 3), near, 4, 30)
-	if kind > 0: _land([end, 0, 0, kind, normal, r[4]])
+	if kind == 2 and hit: hit.struck(dir, r[6] * (0.45 if r[4] else 1.0))
+	if kind > 0: _land([end, 0, 0, kind, normal, r[4], r[6]])
+	if kind == 1 and wall.collider.has_meta("door") and not bits.mark.is_empty() and bits.mark[-1][0].distance_to(end) < 0.2: bits.mark.pop_back() # no hole left hanging in the air when it opens
 	return kind > 0 or r[2] > 450.0
 
 func _land(r: Array) -> void:
@@ -241,14 +259,18 @@ func _land(r: Array) -> void:
 		for k in 5: _bit("smoke", at, Vector3(randf_range(-0.6, 0.6), randf_range(1.5, 3.4), randf_range(-0.6, 0.6)), 0.5, 0.10, 0.5, Color(0.85, 0.90, 0.92, 0.4), GRAVITY * 0.7)
 		return
 	var few: bool = r[5]
-	for k in (2 if few else (8 if r[3] == 2 else 4)):
+	var hard: float = r[6] * (0.35 if few else 1.0)
+	for k in (2 if few else int((8 if r[3] == 2 else 4) + 8 * hard)):
 		var v := (n * 1.2 + _rand()).normalized() * randf_range(2.0, 7.0)
 		_bit("streak", at + n * 0.02, v, randf_range(0.10, 0.28), 0.006, 0.0, Color(2.6, 1.5, 0.5, 1.0), GRAVITY)
+	if r[3] == 1: # chips of wall
+		for k in int(1 + 9 * hard): _bit("streak", at + n * 0.03, (n + _rand() * 0.8).normalized() * randf_range(1.5, 5.5), randf_range(0.25, 0.6), 0.010 + 0.012 * hard, 0.0, Color(0.36, 0.34, 0.31, 1.0), GRAVITY)
+		for k in int(5 * hard): _bit("smoke", at + n * 0.08, n * randf_range(1.0, 3.6) + _rand() * 0.6, randf_range(0.6, 1.3), 0.16, 0.9 + hard, Color(0.50, 0.47, 0.43, 0.30))
 	for k in (1 if few else 3):
 		_bit("smoke", at + n * 0.05, n * randf_range(0.4, 1.5) + _rand() * 0.3, randf_range(0.4, 0.9), 0.10, 0.7, Color(0.44, 0.41, 0.37, 0.34) if r[3] == 1 else Color(0.2, 0.2, 0.2, 0.28))
 	if r[3] == 1:
 		var x := n.cross(Vector3.UP if absf(n.y) < 0.9 else Vector3.RIGHT).normalized()
-		_bit("mark", at + n * 0.012, Vector3.ZERO, 14.0, randf_range(0.10, 0.14), 0.0, Color(randf(), 0.0, 0.0, 1.0), 0.0, Basis(x, n.cross(x), n))
+		_bit("mark", at + n * 0.012, Vector3.ZERO, 14.0, randf_range(0.09, 0.12) + 0.10 * hard, 0.0, Color(randf(), 0.0, 0.0, 1.0), 0.0, Basis(x, n.cross(x), n))
 	if not few or randf() < 0.3: game.tick_sound(at, r[3] == 2)
 
 func _process(dt: float) -> void:
@@ -257,6 +279,11 @@ func _process(dt: float) -> void:
 	var eye := cam.global_position
 	var thin := tan(deg_to_rad(cam.fov * 0.5)) * 0.0022 # keeps a distant round about a pixel wide
 	rounds = rounds.filter(func(r): return not _advance(r, dt))
+	wisp -= dt
+	if wisp <= 0.0 and game: # hot barrels go on smoking
+		wisp = 0.07
+		for a: Avatar in [game.av] + game.others.values().map(func(o): return o.av):
+			if a and a.visible and a.heat > 0.45 and a.hot < 1.3 and a.global_position.distance_squared_to(eye) < 900.0: _bit("smoke", a.muzzle.global_position, Vector3(randf_range(-0.08, 0.08), 0.55, randf_range(-0.08, 0.08)), randf_range(0.7, 1.2), 0.035, 0.16, Color(0.72, 0.71, 0.69, 0.16 * minf(a.heat, 1.0)))
 	for n: String in pools:
 		var mm: MultiMesh = pools[n]
 		var live: Array = bits[n]

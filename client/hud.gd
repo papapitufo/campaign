@@ -124,7 +124,7 @@ func _draw() -> void:
 	for f in feed:
 		text(Vector2(size.x - 560, y), f[0], 21, Color(INK, clampf(f[1], 0, 1)), HORIZONTAL_ALIGNMENT_RIGHT, 530)
 		y += 28
-	if banner_left > 0: text(Vector2(0, size.y * 0.24), banner, 50, Color(GOLD, clampf(banner_left, 0, 1)), HORIZONTAL_ALIGNMENT_CENTER, size.x)
+	if banner_left > 0 and report.is_empty(): text(Vector2(0, size.y * 0.24), banner, 50, Color(GOLD, clampf(banner_left, 0, 1)), HORIZONTAL_ALIGNMENT_CENTER, size.x)
 	if hurt > 0:
 		draw_rect(Rect2(Vector2.ZERO, size), Color(0.6, 0.02, 0.0, hurt * 0.22))
 		var d: Vector3 = hurt_from - g.focus_pos()
@@ -178,6 +178,7 @@ func _draw() -> void:
 		tip = "[%s]  Get out" % ("X" if pad else "E") if absf(g.arena.cars.list[g.pawn.car].speed) < 6.0 else ""
 	elif g.pawn.gliding: tip = "Left stick turns.  Right stick: look down to dive, up to float" if pad else "A and D turn.  Look down to dive, up to float"
 	elif g.controls.winding >= 0: tip = "%s%s.   Release to throw,  [%s] put away" % [Rules.BOMBS[g.controls.winding].name, ": " + Rules.BOMBS[g.controls.winding].hint if Rules.BOMBS[g.controls.winding].hint != "" else "", "B" if pad else "C"]
+	elif g.near_door >= 0: tip = "[%s]  %s" % ["X" if pad else "E", "Open the door" if g.arena.doors[g.near_door].state == 0 else "Close the door"]
 	elif g.near_gun > 0 and g.loot.has(g.near_gun): tip = "[%s]  %s" % ["X" if pad else "E", _take_text(o, g.loot[g.near_gun].type)]
 	elif g.near_car >= 0: tip = "[%s]  Drive the %s" % ["X" if pad else "E", Cars.KINDS[g.arena.cars.list[g.near_car].kind].name]
 	elif o.reload_left > 0: tip = "Reloading"
@@ -313,13 +314,15 @@ func _dash(_o: Dictionary) -> void:
 
 func _report() -> void:
 	var r := report
-	var w := 560.0
-	var at := Vector2(size.x / 2 - w / 2, size.y * 0.36)
-	draw_rect(Rect2(at, Vector2(w, 300)), Color(0.02, 0.05, 0.06, 0.82))
-	draw_rect(Rect2(at, Vector2(6, 300)), GOLD)
-	text(at + Vector2(34, 74), "#%d" % r[0], 64, GOLD)
-	text(at + Vector2(34, 74), "of %d" % r[1], 28, INK, HORIZONTAL_ALIGNMENT_RIGHT, w - 68)
+	var w := 430.0 # top left, so the fight stays in view
+	var at := Vector2(30, 30)
+	var lines := banner if banner_left > 0 else ""
+	draw_rect(Rect2(at, Vector2(w, 252 + (40 if lines != "" else 0))), Color(0.02, 0.05, 0.06, 0.72))
+	draw_rect(Rect2(at, Vector2(5, 252 + (40 if lines != "" else 0))), GOLD)
+	if lines != "": text(at + Vector2(24, 270), lines, 25, GOLD)
+	text(at + Vector2(24, 58), "#%d" % r[0], 50, GOLD)
+	text(at + Vector2(24, 58), "of %d" % r[1], 23, INK, HORIZONTAL_ALIGNMENT_RIGHT, w - 48)
 	var rows := [["Robots destroyed", str(r[2])], ["Damage dealt", str(r[3])], ["Accuracy", "%d%%  (%d of %d shots)" % [roundi(100.0 * r[5] / maxi(r[4], 1)), r[5], r[4]]], ["Survived", "%d:%02d" % [int(r[6]) / 60, int(r[6]) % 60]]]
 	for i in rows.size():
-		text(at + Vector2(34, 132 + i * 42), rows[i][0], 25, Color(INK, 0.75))
-		text(at + Vector2(34, 132 + i * 42), rows[i][1], 25, INK, HORIZONTAL_ALIGNMENT_RIGHT, w - 68)
+		text(at + Vector2(24, 104 + i * 36), rows[i][0], 21, Color(INK, 0.75))
+		text(at + Vector2(24, 104 + i * 36), rows[i][1], 21, INK, HORIZONTAL_ALIGNMENT_RIGHT, w - 48)

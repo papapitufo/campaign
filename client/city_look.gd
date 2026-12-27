@@ -32,6 +32,7 @@ static func light(s: Scenery, q: int) -> void:
 	l.look_at_from_position(Vector3.ZERO, -sun())
 	l.light_color = Color(1.0, 0.94, 0.84)
 	l.light_energy = 3.5
+	l.light_cull_mask = 0xFFFFF & ~2 # not down in the subway
 	l.shadow_enabled = true
 	l.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS if q > 0 else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	l.directional_shadow_max_distance = [90.0, 140.0, 200.0][q]
@@ -101,6 +102,9 @@ static func map_image(a: Arena) -> ImageTexture:
 	for h in a.houses: fill.call(h.t.origin, h.w, h.d, Color(0.72, 0.42, 0.24)) # the ones you can go into
 	for h in a.halls: fill.call(h[0].origin, h[1], h[2], Color(0.78, 0.56, 0.26))
 	fill.call(Vector3(City.HIGHLINE, 0, 57), 5, 226, Color(0.36, 0.52, 0.28))
+	if a.rail: # the elevated line, and a blue square at every station entrance
+		fill.call(Vector3(Rail.LINES[1].x, 0, 32), 4, 270, Color(0.20, 0.24, 0.25))
+		for e in a.rail.exits: fill.call(e.top, 5, 5, Color(0.05, 0.42, 0.85) if e.line == 0 else Color(0.80, 0.22, 0.12))
 	return ImageTexture.create_from_image(img)
 
 # Copies of a finished model, in map squares so that out-of-view ones are skipped
@@ -242,11 +246,6 @@ static func _dressing(s: Scenery, stone: Material, iron: Material) -> void:
 					var p := face * Vector3(-wide / 2 + (k + 0.5) * wide / n, set_.z + (f + 0.5 - set_.w / 2) * set_.y + 0.22, 0.12)
 					s.slab(unit, p, Vector3(0.66, 0.42, 0.52), turn)
 					s.slab(dark, p + turn * Vector3(0, 0, 0.262), Vector3(0.56, 0.32, 0.01), turn)
-	for w in a.windows: # sill and lintel
-		var t: Transform3D = w[0]
-		var out := Buildings.T / 2
-		s.slab(stone, t * Vector3(0, -(Buildings.LINTEL - Buildings.SILL) / 2 - 0.05, out + 0.03), Vector3(1.62, 0.12, 0.16), t.basis)
-		s.slab(stone, t * Vector3(0, (Buildings.LINTEL - Buildings.SILL) / 2 + 0.11, out + 0.01), Vector3(1.66, 0.24, 0.10), t.basis)
 
 static func facade_trim() -> Material: return Kit.shell(Color(0.33, 0.17, 0.11), 0.8, 0.0)
 
@@ -676,7 +675,7 @@ static func _skyline(s: Scenery, iron: Material) -> void:
 	far.size = Vector2(9000, 9000)
 	var deep := MeshInstance3D.new()
 	deep.mesh = far
-	deep.position.y = -0.7
+	deep.position.y = -5.8 # below the subway too
 	deep.material_override = Kit.shell(Color(0.030, 0.085, 0.125), 0.25, 0.0)
 	deep.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var hole := Node3D.new()

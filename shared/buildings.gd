@@ -13,7 +13,10 @@ const RUN := 2.4 # half the length of a flight
 static func house(a: Arena, base: Transform3D, w: float, d: float, floors: int, skin: int, decks := []) -> void:
 	var r := a.rng
 	var id := a.houses.size()
-	var h := {"t": base, "w": w, "d": d, "floors": floors, "skin": skin, "doors": [], "decks": decks}
+	var h := {"t": base, "w": w, "d": d, "floors": floors, "skin": skin, "doors": [], "decks": decks, "lining": [], "walls": [], "openings": [a.windows.size(), 0]}
+	if a.map == 1: # what it is used for, storey by storey
+		h["life"] = [SHOPS[(id * 3 + id / 8) % SHOPS.size()]]
+		for f in range(1, floors): h.life.append(HOMES[(id * 2 + id / 5 + f * 2) % HOMES.size()])
 	a.houses.append(h)
 	var east := r.randf_range(-d / 2 + 2.6, d / 2 - 2.6)
 	var south := r.randf_range(-w / 2 + LANE + 2.2, w / 2 - 1.8)
@@ -34,7 +37,10 @@ static func house(a: Arena, base: Transform3D, w: float, d: float, floors: int, 
 			if a.windows[k][1]: continue
 			var q: Vector3 = base.affine_inverse() * (a.windows[k][0] as Transform3D) * Vector3(0, 0, -0.75)
 			ways.append(Vector2(q.x, q.z))
-		_furnish(a, base, w, d, y, ways, [Vector2(w / 2, east), Vector2(south, d / 2), Vector2(north, -d / 2)] if ground else [])
+		var ends: Array = [Vector2(w / 2, east), Vector2(south, d / 2), Vector2(north, -d / 2)] if ground else []
+		if a.map == 1: _rooms(a, h, f, ways, ends)
+		else: _furnish(a, base, w, d, y, ways, ends)
+	h.openings[1] = a.windows.size()
 	# parapet, open where a walkway arrives
 	var top := floors * H
 	for s in [-1.0, 1.0]:
@@ -56,12 +62,17 @@ static func house(a: Arena, base: Transform3D, w: float, d: float, floors: int, 
 static func _strip(a: Arena, base: Transform3D, x: float, y: float, z0: float, z1: float, skin: int) -> void:
 	if z1 - z0 > 0.1: a._box(base, Vector3(x, y + 0.45, (z0 + z1) / 2), Vector3(T, 0.9, z1 - z0), skin)
 
+static func _piece(a: Arena, h: Dictionary, f: Transform3D, at: Vector3, size: Vector3, skin: int) -> void: # a bit of outside wall, and its inner face
+	a._box(f, at, size, skin)
+	if a.map == 1 and minf(size.x, size.y) > 0.02: h.lining.append([f * Transform3D(Basis.IDENTITY, at), size])
+
 static func _wall(a: Arena, h: Dictionary, f: Transform3D, long: float, doors: Array, skin: int, stair := 0.0) -> void:
 	var r := a.rng
 	var holes := [] # [from, to, kind] kind 0 door, 1 open window, 2 closed window
 	for x in doors:
 		holes.append([x - 0.8, x + 0.8, 0])
 		h.doors.append(f * Transform3D(Basis.IDENTITY, Vector3(x, 0, 0)))
+		a.doorways.append([h.doors[-1], 1.6, LINTEL, "wood" if a.map == 1 else "steel"])
 	var n := int((long - 1.2) / 2.5)
 	for i in n:
 		var x := (i - (n - 1) / 2.0) * 2.5
@@ -69,21 +80,116 @@ static func _wall(a: Arena, h: Dictionary, f: Transform3D, long: float, doors: A
 		for q in doors: ok = ok and absf(q - x) > 1.75
 		if ok: holes.append([x - 0.68, x + 0.68, 1 if r.randf() < 0.6 and absf(x) > stair else 2]) # panes over the stairs do not open
 	holes.sort_custom(func(p, q): return p[0] < q[0])
-	a._box(f, Vector3(0, (LINTEL + H) / 2, 0), Vector3(long, H - LINTEL, T), skin)
+	_piece(a, h, f, Vector3(0, (LINTEL + H) / 2, 0), Vector3(long, H - LINTEL, T), skin)
 	var at := -long / 2
 	var low := -long / 2
 	for q in holes:
-		if q[0] - at > 0.05: a._box(f, Vector3((at + q[0]) / 2, (SILL + LINTEL) / 2, 0), Vector3(q[0] - at, LINTEL - SILL, T), skin)
+		if q[0] - at > 0.05: _piece(a, h, f, Vector3((at + q[0]) / 2, (SILL + LINTEL) / 2, 0), Vector3(q[0] - at, LINTEL - SILL, T), skin)
 		at = q[1]
 		if q[2] == 0:
-			a._box(f, Vector3((low + q[0]) / 2, SILL / 2, 0), Vector3(q[0] - low, SILL, T), skin)
+			_piece(a, h, f, Vector3((low + q[0]) / 2, SILL / 2, 0), Vector3(q[0] - low, SILL, T), skin)
 			low = q[1]
 		else:
 			var w := f * Transform3D(Basis.IDENTITY, Vector3((q[0] + q[1]) / 2, (SILL + LINTEL) / 2, 0))
 			a.windows.append([w, q[2] == 2])
 			if q[2] == 2: a.solids.append(w * Transform3D(Basis.from_scale(Vector3(1.36, LINTEL - SILL, T * 0.8)), Vector3.ZERO))
-	a._box(f, Vector3((at + long / 2) / 2, (SILL + LINTEL) / 2, 0), Vector3(long / 2 - at, LINTEL - SILL, T), skin)
-	a._box(f, Vector3((low + long / 2) / 2, SILL / 2, 0), Vector3(long / 2 - low, SILL, T), skin)
+	_piece(a, h, f, Vector3((at + long / 2) / 2, (SILL + LINTEL) / 2, 0), Vector3(long / 2 - at, LINTEL - SILL, T), skin)
+	_piece(a, h, f, Vector3((low + long / 2) / 2, SILL / 2, 0), Vector3(long / 2 - low, SILL, T), skin)
+
+# ---------- lived-in rooms, in the city ----------
+const SHOPS := ["cafe", "books", "laundry", "gallery", "barber", "bar", "grocer", "workshop"]
+const HOMES := ["living", "studio", "kitchen", "bedroom", "music"]
+enum { SOFA = 10, BED, WARDROBE, BOOKS, KITCHEN, TABLE, TV, WASHERS, FOLDING, ROUND, TILL, PLINTH, CHAIR, POOL, BOTTLES, EASEL, PIANO, CRATES }
+# depth out of the wall, height, length along it; and whether it stands against a wall
+const THINGS := {SOFA: [Vector3(0.9, 0.82, 2.0), true], BED: [Vector3(2.05, 0.62, 1.5), true], WARDROBE: [Vector3(0.6, 2.1, 1.1), true], BOOKS: [Vector3(0.36, 2.1, 1.1), true], KITCHEN: [Vector3(0.65, 0.94, 2.4), true],
+	TABLE: [Vector3(1.7, 0.76, 1.5), false], TV: [Vector3(0.45, 1.25, 1.4), true], WASHERS: [Vector3(0.7, 0.95, 2.1), true], FOLDING: [Vector3(0.85, 0.9, 1.7), false], ROUND: [Vector3(1.3, 0.76, 0.8), false], TILL: [Vector3(0.7, 1.08, 2.1), false],
+	PLINTH: [Vector3(0.7, 1.6, 0.7), false], CHAIR: [Vector3(0.8, 1.2, 0.8), false], POOL: [Vector3(1.4, 0.85, 2.4), false], BOTTLES: [Vector3(0.4, 2.1, 1.1), true], EASEL: [Vector3(0.7, 1.6, 0.7), false], PIANO: [Vector3(0.65, 1.3, 1.5), true], CRATES: [Vector3(0.9, 0.85, 1.6), false],
+	0: [Vector3(0.5, 2.0, 1.7), true], 1: [Vector3(0.8, 0.8, 1.7), true], 2: [Vector3(1.0, 1.0, 1.0), false], 3: [Vector3(0.6, 1.3, 1.1), true]}
+const ROOMS := {"cafe": [TILL, BOTTLES, ROUND, ROUND, ROUND, ROUND, SOFA, ROUND, ROUND], "books": [BOOKS, BOOKS, FOLDING, BOOKS, SOFA, BOOKS, TILL, BOOKS, BOOKS, ROUND], "laundry": [WASHERS, WASHERS, FOLDING, WASHERS, WASHERS, SOFA, FOLDING, WASHERS],
+	"gallery": [PLINTH, PLINTH, SOFA, PLINTH, PLINTH, PLINTH, TILL, PLINTH], "barber": [CHAIR, CHAIR, SOFA, WARDROBE, CHAIR, TILL, BOTTLES, CHAIR], "bar": [TILL, BOTTLES, POOL, ROUND, BOTTLES, ROUND, SOFA, ROUND, PIANO],
+	"grocer": [TILL, CRATES, CRATES, BOTTLES, CRATES, BOOKS, CRATES, BOTTLES, CRATES], "workshop": [1, 0, 2, 3, 1, 2, FOLDING, 0, 2],
+	"living": [SOFA, TV, BOOKS, TABLE, SOFA, BOOKS], "studio": [EASEL, EASEL, SOFA, 1, EASEL, BOOKS, PLINTH], "kitchen": [KITCHEN, TABLE, WARDROBE, BOTTLES], "bedroom": [BED, WARDROBE, BOOKS, BED, SOFA], "music": [PIANO, SOFA, PLINTH, BOOKS, ROUND, BOOKS]}
+const KEEPERS := {"cafe": "waiter", "books": "clerk", "gallery": "porter", "barber": "clerk", "bar": "waiter", "grocer": "clerk"}
+
+static func _rooms(a: Arena, h: Dictionary, f: int, ways: Array[Vector2], doors: Array) -> void:
+	var r := a.rng
+	var base: Transform3D = h.t
+	var w: float = h.w
+	var d: float = h.d
+	var y := f * H
+	var x0 := -w / 2 + T + LANE + 0.75 # clear of the stairs
+	var x1 := w / 2 - T - 0.03
+	var z1 := d / 2 - T - 0.03
+	var parts: Array = [[-z1, z1, h.life[f]]]
+	var keep: Array = doors.duplicate()
+	if f > 0 or r.randf() < 0.5: # a wall across the floor, between two windows, with a doorway by the stairs
+		var z := 0.0 if int((d - 1.2) / 2.5) % 2 == 0 else 1.25
+		if f > 0 or absf(doors[0].y - z) > 1.5:
+			var gap := x0 + 0.05
+			var long := w / 2 - T - gap - 1.15
+			var walls := [[Vector3(gap + 1.15 + long / 2, y + (H - 0.22) / 2, z), Vector3(long, H - 0.22, 0.12)], [Vector3(gap + 0.55, y + (2.2 + H - 0.22) / 2, z), Vector3(1.2, H - 0.22 - 2.2, 0.12)]]
+			for q in walls:
+				a.solids.append(base * Transform3D(Basis.from_scale(q[1]), q[0]))
+				h.walls.append([base * Transform3D(Basis.IDENTITY, q[0]), q[1]])
+			h.walls.append([base * Transform3D(Basis.IDENTITY, Vector3(gap + 0.55, y, z)), Vector3.ZERO]) # the doorway itself
+			keep.append(Vector2(gap + 0.55, z))
+			var back: String = h.life[f] if f == 0 else ["bedroom", "kitchen", "bedroom", "living"][(f + a.houses.size()) % 4]
+			if back == h.life[f] and f > 0: back = "living" if back != "living" else "bedroom"
+			parts = [[z + 0.10, z1, h.life[f]], [-z1, z - 0.10, back]]
+	var put: Array[Rect2] = []
+	var sides: Array[int] = [] # which wall each stands against: neighbours along one wall may touch
+	var free := func(p: Vector2, room: float) -> bool: return put.all(func(q: Rect2): return not q.grow(room).has_point(p))
+	for part in parts:
+		var list: Array = (ROOMS[part[2]] as Array)
+		var many := clampi(int((x1 - x0) * (part[1] - part[0]) / 3.0), mini(list.size(), 6), list.size() * 2) # as much as the room holds
+		for i in many:
+			var kind: int = list[i % list.size()]
+			if i >= list.size() and kind in [TILL, POOL, PIANO, BED, TV, KITCHEN]: continue # one of those is enough
+			var size: Vector3 = THINGS[kind][0]
+			for t in 30:
+				var side := r.randi() % 3 if THINGS[kind][1] else 3 + r.randi() % 2 # east, the far end, the near end; or standing free
+				if side == 1 and part[0] > -z1 + 0.1 and parts.size() > 1: side = 2 # the inner wall counts as an end too
+				var turn: float = [PI, -PI / 2, PI / 2, 0.0, PI / 2][side]
+				var along := side in [1, 2, 4]
+				var half := Vector2(size.z if along else size.x, size.x if along else size.z) / 2
+				if x1 - x0 < half.x * 2 or part[1] - part[0] < half.y * 2: continue
+				var p := Vector2(r.randf_range(x0 + half.x, x1 - half.x), r.randf_range(part[0] + half.y, part[1] - half.y))
+				if side == 0: p.x = x1 - half.x
+				elif side == 1: p.y = part[0] + half.y
+				elif side == 2: p.y = part[1] - half.y
+				var box := Rect2(p - half, half * 2)
+				var ok := put.all(func(q: Rect2): return not q.grow(0.74 if side >= 3 or sides[put.find(q)] != side else 0.10).intersects(box))
+				for q: Vector2 in keep: ok = ok and not box.grow(1.45).has_point(q)
+				for q in ways: ok = ok and not box.grow(0.40).has_point(q)
+				if side >= 3: ok = ok and p.x - half.x > x0 + 0.5 and x1 - p.x - half.x > 0.75
+				var behind := p + Vector2(-cos(turn), sin(turn)) * 0.72 # where a shopkeeper would stand
+				if kind == TILL: ok = ok and keep.all(func(q: Vector2): return q.distance_to(behind) > 1.8) and put.all(func(q: Rect2): return not q.grow(0.35).has_point(behind))
+				if not ok: continue
+				put.append(box)
+				sides.append(side)
+				var at := base * Transform3D(Basis(Vector3.UP, turn), Vector3(p.x, y + 0.04, p.y))
+				a.furniture.append([at, size, kind, r.randi()])
+				a.solids.append(at * Transform3D(Basis.from_scale(size), Vector3(0, size.y / 2, 0)))
+				if kind == TILL and KEEPERS.has(part[2]): # somebody behind it
+					var who := at * Transform3D(Basis(Vector3.UP, -PI / 2), Vector3(-0.72, 0, 0.1))
+					a.folk.append([who, "Idle", KEEPERS[part[2]], r.randi()])
+					a.rounds_.append([who.origin, 0.26, 1.45])
+					put[-1] = box.merge(Rect2(behind - Vector2(0.3, 0.3), Vector2(0.6, 0.6)))
+				break
+	if f == 0 and r.randf() < 0.6: # a customer
+		for t in 10:
+			var p := Vector2(r.randf_range(x0 + 0.8, x1 - 0.8), r.randf_range(-z1 + 0.8, z1 - 0.8))
+			if not free.call(p, 0.5) or not keep.all(func(q: Vector2): return q.distance_to(p) > 1.9) or parts.size() > 1 and absf(p.y - parts[0][0]) < 0.6: continue
+			var o := base * Transform3D(Basis(Vector3.UP, r.randf() * TAU), Vector3(p.x, 0.07, p.y))
+			a.folk.append([o, "Idle_Talking" if r.randf() < 0.5 else "Idle", "shopper", r.randi()])
+			a.rounds_.append([o.origin, 0.26, 1.45])
+			put.append(Rect2(p - Vector2(0.3, 0.3), Vector2(0.6, 0.6)))
+			break
+	for t in 30:
+		var p := Vector2(r.randf_range(x0 + 0.4, x1 - 0.7), r.randf_range(-d / 2 + 1.0, d / 2 - 1.0))
+		if not free.call(p, 0.55) or parts.size() > 1 and absf(p.y - parts[0][0]) < 0.7: continue
+		a.indoor(base * Vector3(p.x, y + 0.08, p.y), a.houses.size() - 1)
+		return
 
 # One flight up from height y, and the slab above it with the stairwell cut out.
 static func _flight(a: Arena, base: Transform3D, w: float, d: float, y: float) -> void:

@@ -15,7 +15,12 @@ const HEAD := Vector3(0, 1.765, -0.01)
 const MUZZLES := [Vector3(0, 0.080, -0.22), Vector3(0, 0.096, -0.51), Vector3(0, 0.090, -0.60), Vector3(0, 0.085, -0.81), Vector3(0, 0.086, -1.02), Vector3(0, 0.082, -0.36), Vector3(0, 0.090, -0.80), Vector3(0, 0.088, -0.75), Vector3(0, 0.084, -0.69), Vector3(0, 0.088, -0.71), Vector3(0, 0.080, -0.285), Vector3(0, 0.112, -0.575)]
 const FORES := [Vector3(0, -0.02, -0.02), Vector3(0, 0.020, -0.25), Vector3(0, 0.055, -0.30), Vector3(0, 0.045, -0.27), Vector3(0, 0.050, -0.28), Vector3(0, 0.010, -0.19), Vector3(0, 0.040, -0.30), Vector3(0, 0.025, -0.33), Vector3(0, -0.005, -0.30), Vector3(0, 0.044, -0.32), Vector3(0, 0.0, -0.155), Vector3(0, 0.028, -0.345)] # underside of each handguard
 # body paint and accent; every livery stays muted so robots sit in the world
-const PAINTS := [[Color(0.42, 0.43, 0.40), Color(0.72, 0.45, 0.03)], [Color(0.43, 0.31, 0.17), Color(0.40, 0.10, 0.05)], [Color(0.16, 0.17, 0.19), Color(0.62, 0.60, 0.53)], [Color(0.40, 0.12, 0.07), Color(0.60, 0.58, 0.50)], [Color(0.20, 0.31, 0.33), Color(0.75, 0.36, 0.08)], [Color(0.55, 0.53, 0.47), Color(0.12, 0.30, 0.36)]]
+const PAINTS := [ # paint, accent, finish (see longshore.gdshader), name; the first six are free, the rest are earned, see Record
+	[Color(0.46, 0.48, 0.45), Color(0.86, 0.50, 0.02), 0, "Dock grey"], [Color(0.60, 0.40, 0.15), Color(0.48, 0.08, 0.04), 0, "Sand"], [Color(0.13, 0.14, 0.16), Color(0.74, 0.72, 0.62), 0, "Coal"], [Color(0.55, 0.10, 0.045), Color(0.72, 0.69, 0.58), 0, "Oxide red"], [Color(0.09, 0.31, 0.39), Color(0.90, 0.38, 0.05), 0, "Harbour blue"], [Color(0.68, 0.65, 0.55), Color(0.07, 0.34, 0.42), 0, "Bone"],
+	[Color(0.88, 0.56, 0.02), Color(0.02, 0.02, 0.022), 1, "Taxi"], [Color(0.07, 0.072, 0.08), Color(0.95, 0.52, 0.02), 2, "Mind your step"], [Color(0.78, 0.24, 0.38), Color(0.92, 0.86, 0.70), 0, "Pink lemonade"], [Color(0.78, 0.80, 0.76), Color(0.03, 0.22, 0.42), 3, "Subway"],
+	[Color(0.34, 0.38, 0.20), Color(0.52, 0.40, 0.22), 4, "Park ranger"], [Color(0.82, 0.84, 0.86), Color(0.10, 0.45, 0.75), 5, "Chrome"], [Color(0.05, 0.05, 0.055), Color(0.70, 0.05, 0.04), 6, "Race day"], [Color(1.0, 0.62, 0.16), Color(0.92, 0.90, 0.84), 5, "Solid gold"]]
+const GILT := Color(1.0, 0.60, 0.10)
+const STOUT := {"thigh": 1.24, "shin": 1.20, "arm": 1.20, "fore": 1.18, "foot": 1.14, "pelvis": 1.14, "chest": 1.05, "head": 1.07} # thicker than the models were drawn, so they carry at a distance; lengths stay
 const RANGES := [[0.0, 13.0], [13.0, 42.0], [42.0, 0.0]] # metres each detail level is drawn at
 static var meshes := {} # "L0_chest" -> Mesh
 static var skin: ShaderMaterial
@@ -74,11 +79,13 @@ static func prepare(_host: Node) -> void:
 
 # One moving part in all its detail levels. Close up, the middle level casts the shadow.
 static func _part(to: Node3D, id: String, body: Color, trim: Color, lods := true) -> void:
+	var fat: float = STOUT.get(id.get_slice("_", 1), 1.0) * (1.10 if id.begins_with("lantern_") and id.get_slice("_", 1) in ["thigh", "shin", "arm", "fore"] else 1.0)
 	for l in 3:
 		var m: Mesh = meshes.get("L%d_%s" % [l, id])
 		if m == null or (not lods and l != 1): continue
 		var mi := MeshInstance3D.new()
 		mi.mesh = m
+		mi.scale = Vector3(fat, 1.0, fat)
 		mi.material_override = skin
 		if lods:
 			mi.visibility_range_begin = RANGES[l][0]
@@ -91,6 +98,7 @@ static func _part(to: Node3D, id: String, body: Color, trim: Color, lods := true
 		if lods and l == 0 and meshes.has("L1_" + id):
 			var s := MeshInstance3D.new()
 			s.mesh = meshes["L1_" + id]
+			s.scale = Vector3(fat, 1.0, fat)
 			s.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
 			s.visibility_range_end = RANGES[0][1]
 			to.add_child(s)
@@ -101,6 +109,18 @@ static func gun_model(g: int) -> Node3D: # for loot on the ground
 	_part(n, "g%d" % g, Color(0.30, 0.31, 0.29), Color(0.55, 0.34, 0.04), false)
 	return n
 
+# Golden plating: everybody can see who took it
+var gilt := false
+func gild(on: bool) -> void:
+	if on == gilt: return
+	gilt = on
+	for mi: GeometryInstance3D in rig.find_children("*", "MeshInstance3D", true, false):
+		if mi.material_override == skin and not mount.is_ancestor_of(mi):
+			mi.set_instance_shader_parameter("accent", GILT if on else accent)
+			mi.set_instance_shader_parameter("finish", 5.0 if on else finish)
+			mi.set_instance_shader_parameter("paint", paint.lerp(Color(0.95, 0.55, 0.12), 0.72) if on else paint)
+
+var finish := 0.0
 func repaint(c: Color, trim: Color) -> void:
 	paint = c
 	accent = trim
@@ -115,8 +135,10 @@ func setup(look: int, id := 0, livery := -1, soldier := true) -> void:
 	kind = look % 3
 	body = BODIES[kind]
 	if livery < 0: livery = id
-	paint = PAINTS[livery % PAINTS.size()][0]
-	accent = PAINTS[livery % PAINTS.size()][1]
+	var coat: Array = PAINTS[livery % PAINTS.size()]
+	paint = coat[0]
+	accent = coat[1]
+	finish = coat[2]
 	add_child(rig)
 	rig.scale = Vector3.ONE * SCALE
 	rig.add_child(sail)
@@ -125,11 +147,13 @@ func setup(look: int, id := 0, livery := -1, soldier := true) -> void:
 		part[n] = Node3D.new()
 		rig.add_child(part[n])
 		_part(part[n], body.name + "_" + n, paint, accent)
+	_outfit(soldier)
+	if finish > 0.0: for mi: GeometryInstance3D in rig.find_children("*", "MeshInstance3D", true, false): if mi.material_override == skin: mi.set_instance_shader_parameter("finish", finish)
 	# every robot wears its own number
 	if not soldier: # townsfolk carry neither numbers nor guns
 		return
 	_number(part.chest, id, body.tag - CHEST, PI, body.tag_size)
-	_number(part.arm_r, id, body.tag2 - body.sh, PI / 2, body.tag2_size)
+	_number(part.chest, id, Vector3(-0.10 * [1.0, 0.80, 1.28][kind], 0.343, [0.215, 0.165, 0.275][kind] + 0.0955), 0.0, 0.062, true)
 	rig.add_child(mount)
 	for g in Rules.GUNS.size():
 		var m := Node3D.new()
@@ -147,7 +171,50 @@ func setup(look: int, id := 0, livery := -1, soldier := true) -> void:
 	flash.light_energy = 0
 	muzzle.add_child(flash)
 
-func _number(to: Node3D, id: int, at: Vector3, turn: float, size: float) -> void:
+# Plain solids joined into one mesh wearing the robot's own paint. pieces: [mesh, material number of longshore.gdshader, place, turn in degrees]
+static func _forge(key: String, pieces: Array) -> ArrayMesh:
+	if meshes.has(key): return meshes[key]
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for p in pieces:
+		var src: Array = (p[0] as Mesh).surface_get_arrays(0)
+		var v: PackedVector3Array = src[Mesh.ARRAY_VERTEX]
+		var nm: PackedVector3Array = src[Mesh.ARRAY_NORMAL]
+		var t := Transform3D(Basis.from_euler((p[3] if p.size() > 3 else Vector3.ZERO) * PI / 180.0), p[2])
+		for i in src[Mesh.ARRAY_INDEX]:
+			var n := nm[i]
+			var edge := 1.0 - maxf(absf(n.x), maxf(absf(n.y), absf(n.z)))
+			st.set_color(Color(clampf(edge * 2.2, 0, 1), p[1] / 16.0, 0))
+			st.set_normal(t.basis * n)
+			st.add_vertex(t * v[i])
+	meshes[key] = st.commit()
+	return meshes[key]
+
+# What makes them carry at a distance: a full waist, a pack with lamps and an aerial, knee guards, a heavier brow
+func _outfit(soldier: bool) -> void:
+	var w: float = [1.0, 0.80, 1.28][kind]
+	var back: float = [0.215, 0.165, 0.275][kind] # behind the middle of the chest
+	var b := Kit.block
+	var things := [["chest", "waist", [[Kit.tube(0.125 * w, 0.145 * w, 0.30, 18), 5, Vector3(0, -0.10, 0.0)], [Kit.tube(0.150 * w, 0.150 * w, 0.035, 18), 2, Vector3(0, -0.02, 0)], [Kit.tube(0.155 * w, 0.155 * w, 0.035, 18), 2, Vector3(0, -0.10, 0)], [Kit.tube(0.162 * w, 0.162 * w, 0.035, 18), 2, Vector3(0, -0.18, 0)], [b.call(Vector3(0.13, 0.20, 0.05) * w, 0.015), 0, Vector3(0, -0.10, -0.145 * w)]]]]
+	for s in ["_l", "_r"]:
+		var side := -1.0 if s == "_l" else 1.0
+		things.append(["shin" + s, "knee", [[b.call(Vector3(0.135 * w, 0.17, 0.07), 0.025), 1, Vector3(0, -0.02, -0.085 * w), Vector3(-6, 0, 0)], [b.call(Vector3(0.10 * w, 0.05, 0.05), 0.015), 2, Vector3(0, -0.125, -0.085 * w)]]])
+		if soldier: things.append(["arm" + s, "cap" + s, [[b.call(Vector3(0.10, 0.20, 0.23) * lerpf(w, 1.0, 0.4), 0.035), 0, Vector3(side * 0.105 * w, -0.015, 0), Vector3(0, 0, side * 14)], [b.call(Vector3(0.04, 0.045, 0.235) * lerpf(w, 1.0, 0.4), 0.012), 1, Vector3(side * 0.150 * w, -0.085, 0), Vector3(0, 0, side * 14)]]])
+	if soldier:
+		things.append(["chest", "pack", [[b.call(Vector3(0.38 * w, 0.40, 0.17), 0.045), 0, Vector3(0, 0.26, back)], [b.call(Vector3(0.40 * w, 0.075, 0.18), 0.02), 1, Vector3(0, 0.345, back + 0.004)], [b.call(Vector3(0.20 * w, 0.16, 0.05), 0.02), 2, Vector3(0, 0.20, back + 0.085)],
+			[b.call(Vector3(0.16 * w, 0.022, 0.02), 0.006), 11, Vector3(0, 0.235, back + 0.110)], [b.call(Vector3(0.16 * w, 0.022, 0.02), 0.006), 11, Vector3(0, 0.185, back + 0.110)],
+			[Kit.tube(0.055, 0.055, 0.36, 14), 3, Vector3(-0.235 * w, 0.24, back)], [Kit.tube(0.055, 0.055, 0.36, 14), 3, Vector3(0.235 * w, 0.24, back)], [Kit.tube(0.060, 0.060, 0.05, 14), 1, Vector3(-0.235 * w, 0.36, back)], [Kit.tube(0.060, 0.060, 0.05, 14), 1, Vector3(0.235 * w, 0.36, back)],
+			[Kit.tube(0.006, 0.010, 0.30, 6), 2, Vector3(0.15 * w, 0.58, back), Vector3(8, 0, 0)], [b.call(Vector3(0.006, 0.085, 0.17), 0.003), 1, Vector3(0.15 * w, 0.68, back + 0.105), Vector3(8, 0, 0)]]])
+	for q in things:
+		var mi := MeshInstance3D.new()
+		mi.mesh = _forge("gear_%d_%s" % [kind, q[1]], q[2])
+		mi.material_override = skin
+		mi.set_instance_shader_parameter("paint", paint)
+		mi.set_instance_shader_parameter("accent", accent)
+		mi.visibility_range_end = 160.0
+		(part[q[0]] as Node3D).add_child(mi)
+
+func _number(to: Node3D, id: int, at: Vector3, turn: float, size: float, on_band := false) -> void:
 	var t := TextMesh.new()
 	t.text = "%02d" % (posmod(id, 100))
 	t.font_size = 32
@@ -155,7 +222,7 @@ func _number(to: Node3D, id: int, at: Vector3, turn: float, size: float) -> void
 	t.depth = 0.0
 	var m := StandardMaterial3D.new()
 	m.albedo_color = Color(0.06, 0.063, 0.068) if paint.get_luminance() > 0.24 else Color(0.70, 0.69, 0.64)
-	if to == part.arm_r: m.albedo_color = Color(0.06, 0.063, 0.068) if accent.get_luminance() > 0.24 else Color(0.70, 0.69, 0.64)
+	if on_band: m.albedo_color = Color(0.06, 0.063, 0.068) if accent.get_luminance() > 0.24 else Color(0.70, 0.69, 0.64)
 	m.roughness = 0.6
 	t.material = m
 	var mi := Kit.node(to, t, at)

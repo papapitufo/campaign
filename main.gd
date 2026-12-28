@@ -22,7 +22,6 @@ var pad: Node3D
 var robot: Avatar
 var who := LineEdit.new()
 var prefs: Controls
-const PAINT_NAMES := ["Dock grey", "Sand", "Coal", "Oxide red", "Harbour blue", "Bone"]
 
 func _ready() -> void:
 	for a in OS.get_cmdline_user_args(): args[a.get_slice("=", 0)] = a.get_slice("=", 1) if "=" in a else "1"
@@ -90,16 +89,17 @@ func _hello() -> void:
 	net.c_join.rpc_id(1, args.get("name", c.title), Rules.VERSION, c.body, c.paint)
 
 # The chosen robot, turning slowly beside the menu
-func _show_robot(c: Controls) -> void:
+func _show_robot(c: Controls, try := -1) -> void:
 	if stage == null:
 		stage = SubViewportContainer.new()
 		menu.add_child(stage)
 		stage.stretch = true
 		stage.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		stage.position = Vector2(1230, 60)
-		stage.size = Vector2(640, 960)
+		stage.position = Vector2(1080, 60)
+		stage.size = Vector2(820, 960)
 		var vp := SubViewport.new()
 		vp.own_world_3d = true
+		vp.transparent_bg = true
 		vp.msaa_3d = Viewport.MSAA_4X
 		stage.add_child(vp)
 		var e := Environment.new()
@@ -109,13 +109,13 @@ func _show_robot(c: Controls) -> void:
 		e.ambient_light_color = Color(0.55, 0.70, 0.80)
 		e.ambient_light_energy = 0.7
 		e.tonemap_mode = Environment.TONE_MAPPER_AGX
-		e.tonemap_exposure = 1.4
+		e.tonemap_exposure = 1.15
 		var cam := Camera3D.new()
 		cam.environment = e
 		cam.fov = 28
 		vp.add_child(cam)
 		cam.look_at_from_position(Vector3(0, 1.25, 4.6), Vector3(0, 0.88, 0))
-		for l in [[Vector3(-40, 40, 0), Color(1.0, 0.88, 0.72), 2.6], [Vector3(-20, -140, 0), Color(0.45, 0.75, 1.0), 2.2]]:
+		for l in [[Vector3(-40, 40, 0), Color(1.0, 0.90, 0.78), 1.7], [Vector3(-20, -140, 0), Color(0.45, 0.75, 1.0), 2.2]]:
 			var d := DirectionalLight3D.new()
 			d.rotation_degrees = l[0]
 			d.light_color = l[1]
@@ -126,7 +126,7 @@ func _show_robot(c: Controls) -> void:
 	for n in pad.get_children(): n.queue_free()
 	var a := Avatar.new()
 	pad.add_child(a)
-	a.setup(c.body, 7, c.paint)
+	a.setup(c.body, 7, c.paint if try < 0 else try)
 	robot = a
 
 func pad_line() -> String:
@@ -137,7 +137,8 @@ func _button(t: String, f: Callable) -> Button:
 	var b := Button.new()
 	b.text = t
 	b.custom_minimum_size = Vector2(460, 44)
-	b.add_theme_font_size_override("font_size", 23)
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	b.add_theme_font_size_override("font_size", 27)
 	b.pressed.connect(f)
 	box.add_child(b)
 	return b
@@ -186,97 +187,226 @@ func _menu(message := "", keep := "") -> void:
 		box.add_theme_constant_override("separation", 7)
 		center.add_child(box)
 		note.add_theme_font_size_override("font_size", 22)
-		note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		note.add_theme_color_override("font_color", Color(0.93, 0.90, 0.82, 0.55))
 		ip.placeholder_text = "Friend's address, e.g. 192.168.1.20"
 		ip.add_theme_font_size_override("font_size", 24)
-	menu.get_node("Bg").color = Color(0.03, 0.10, 0.12, 1.0 if game == null else 0.6)
+	menu.get_node("Bg").color = Color(0.03, 0.075, 0.09, 1.0 if game == null else 0.6)
 	_clear()
 	menu.visible = true
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-	var title := Label.new()
-	title.text = "CAMPAIGN"
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 70)
-	title.add_theme_color_override("font_color", Color(1.0, 0.72, 0.28))
-	box.add_child(title)
-	var first: Button
+	box.theme = _theme()
 	var c := game.controls if game else Controls.new()
 	prefs = c
-	if stage: stage.visible = game == null
-	menu.get_node("Center").offset_right = -520.0 if game == null else 0.0
-	if game == null:
-		first = _button("Play against bots", _solo)
-		_button("Host for friends", _host)
-		box.add_child(ip)
-		_button("Join friend", func(): _connect(ip.text.strip_edges() if ip.text.strip_edges() != "" else "127.0.0.1", Rules.PORT))
-		who.text = c.title
-		who.max_length = 16
-		who.placeholder_text = "Your name"
-		who.alignment = HORIZONTAL_ALIGNMENT_CENTER
-		who.add_theme_font_size_override("font_size", 24)
-		if not who.text_changed.is_connected(_named): who.text_changed.connect(_named)
-		box.add_child(who)
-		_button("Robot: " + String(Avatar.BODIES[c.body].name).capitalize(), func():
-			c.body = (c.body + 1) % 3
+	var record := Record.new()
+	if not record.has(c.paint): c.paint = 0
+	if stage: stage.visible = game == null and page not in ["settings", "credits"]
+	menu.get_node("Center").offset_right = -620.0 if game == null and page not in ["settings", "credits"] else 0.0
+	_title({"": "CAMPAIGN", "robot": "YOUR ROBOT", "settings": "SETTINGS", "credits": "CREDITS"}[page], 84 if page == "" else 60)
+	match page:
+		"": _front_page(c, record)
+		"robot": _robot_page(c, record)
+		"settings": _settings_page(c)
+		"credits": _credits_page()
+	if page != "": _button("Back", func(): _turn_to(""))
+	box.add_child(note)
+	note.text = message if message != "" else pad_line()
+	var buttons := box.get_children().filter(func(b): return b is Button)
+	buttons[0].grab_focus()
+	if keep != "": # stay on the line that was just changed
+		for b in buttons: if b.text.begins_with(keep): b.grab_focus()
+
+var page := "" # "" the front page, "robot", "settings", "credits"
+func _turn_to(p: String) -> void:
+	var from := page
+	page = p
+	_menu("", {"robot": "Robot", "settings": "Settings", "credits": "Settings"}.get(from, "") if p == "" else "")
+
+static var look: Theme
+func _theme() -> Theme: # flat dark lines; the chosen one turns gold
+	if look: return look
+	look = Theme.new()
+	look.default_font = load("res://assets/fonts/BarlowCondensed-SemiBold.ttf")
+	for q in [["normal", Color(0.02, 0.035, 0.045, 0.55), 0], ["hover", Color(0.10, 0.13, 0.14, 0.8), 0], ["pressed", Color(0.80, 0.52, 0.14), 0], ["focus", Color(1.0, 0.72, 0.28), 5]]:
+		var b := StyleBoxFlat.new()
+		b.bg_color = q[1]
+		b.border_color = Color(1.0, 0.72, 0.28)
+		b.border_width_left = q[2]
+		b.content_margin_left = 22
+		b.content_margin_right = 22
+		b.content_margin_top = 5
+		b.content_margin_bottom = 5
+		if q[0] == "focus": b.draw_center = false
+		look.set_stylebox(q[0], "Button", b)
+		if q[0] == "normal": look.set_stylebox("normal", "LineEdit", b)
+		if q[0] == "focus": look.set_stylebox("focus", "LineEdit", b)
+	look.set_color("font_focus_color", "Button", Color(1.0, 0.72, 0.28))
+	look.set_color("font_color", "Button", Color(0.93, 0.90, 0.82))
+	look.set_color("font_hover_color", "Button", Color(1.0, 0.95, 0.85))
+	return look
+
+func _title(words: String, px: int) -> void:
+	var l := Label.new()
+	l.text = words
+	l.add_theme_font_override("font", load("res://assets/fonts/BarlowCondensed-Bold.ttf"))
+	l.add_theme_font_size_override("font_size", px)
+	l.add_theme_color_override("font_color", Color(1.0, 0.72, 0.28))
+	box.add_child(l)
+
+func _small(words: String, c := Color(0.93, 0.90, 0.82, 0.75)) -> void:
+	var l := Label.new()
+	l.text = words
+	l.add_theme_font_size_override("font_size", 23)
+	l.add_theme_color_override("font_color", c)
+	box.add_child(l)
+
+func _gap(high := 10.0) -> void:
+	var g := Control.new()
+	g.custom_minimum_size.y = high
+	box.add_child(g)
+
+func _front_page(c: Controls, record: Record) -> void:
+	_small(record.line())
+	_gap()
+	if game:
+		_button("Resume", _resume)
+		_button("Settings", func(): _turn_to("settings"))
+		_button("Leave match", func(): _leave(""))
+		return
+	_button("Play against bots", _solo)
+	_button("Host for friends", _host)
+	box.add_child(ip)
+	_button("Join friend", func(): _connect(ip.text.strip_edges() if ip.text.strip_edges() != "" else "127.0.0.1", Rules.PORT))
+	_gap()
+	_show_robot.call_deferred(c)
+	_button("Map:  " + MAP_NAMES[map], func():
+		map = (map + 1) % 3
+		c.map = map
+		c.save()
+		_menu("", "Map"))
+	_button("Bots:  " + ["Easy", "Normal", "Hard"][level], func():
+		level = (level + 1) % 3
+		_menu("", "Bots"))
+	_button("Robot and paint", func(): _turn_to("robot"))
+	_button("Settings", func(): _turn_to("settings"))
+	_button("Quit", func(): get_tree().quit())
+
+func _robot_page(c: Controls, record: Record) -> void:
+	_small("Your name")
+	who.text = c.title
+	who.max_length = 16
+	who.placeholder_text = "Your name"
+	who.add_theme_font_size_override("font_size", 26)
+	if not who.text_changed.is_connected(_named): who.text_changed.connect(_named)
+	_button("Robot:  " + String(Avatar.BODIES[c.body].name).capitalize(), func():
+		c.body = (c.body + 1) % 3
+		c.save()
+		_menu("", "Robot"))
+	box.add_child(who)
+	box.move_child(who, 2)
+	_gap()
+	_small("Paint   (%d of %d yours)" % [range(Avatar.PAINTS.size()).filter(record.has).size(), Avatar.PAINTS.size()])
+	var grid := GridContainer.new()
+	grid.columns = 7
+	grid.add_theme_constant_override("h_separation", 8)
+	grid.add_theme_constant_override("v_separation", 8)
+	box.add_child(grid)
+	var says := Label.new()
+	says.add_theme_font_size_override("font_size", 25)
+	for p in Avatar.PAINTS.size():
+		var mine: bool = record.has(p)
+		var b := Button.new()
+		b.custom_minimum_size = Vector2(70, 62)
+		var coat: Array = Avatar.PAINTS[p]
+		var skin := StyleBoxFlat.new()
+		skin.bg_color = (coat[0] as Color) if mine else (coat[0] as Color).lerp(Color(0.05, 0.07, 0.08), 0.78)
+		skin.border_color = coat[1] if mine else Color(0.2, 0.22, 0.23)
+		skin.border_width_bottom = 16
+		var on := skin.duplicate()
+		on.draw_center = false
+		on.border_color = Color(1.0, 0.72, 0.28)
+		on.set_border_width_all(5)
+		on.set_expand_margin_all(4)
+		for n in ["normal", "hover", "pressed"]: b.add_theme_stylebox_override(n, skin)
+		b.add_theme_stylebox_override("focus", on)
+		b.text = "" if mine else "?"
+		var tell := func():
+			says.text = "%s%s" % [coat[3], "" if mine else ":   " + record.need(p)]
+			says.add_theme_color_override("font_color", Color(1.0, 0.72, 0.28) if mine else Color(0.75, 0.75, 0.72))
+			_show_robot(c, p) # try it on, earned or not
+		b.focus_entered.connect(tell)
+		b.mouse_entered.connect(tell)
+		b.pressed.connect(func():
+			if not mine: return
+			c.paint = p
 			c.save()
-			_menu("", "Robot"))
-		_button("Paint: " + PAINT_NAMES[c.paint], func():
-			c.paint = (c.paint + 1) % 6
-			c.save()
-			_menu("", "Paint"))
-		_show_robot.call_deferred(c)
-		_button("Map: " + MAP_NAMES[map], func():
-			map = (map + 1) % 3
-			c.map = map
-			c.save()
-			_menu("", "Map"))
-		_button("Bots: " + ["Easy", "Normal", "Hard"][level], func():
-			level = (level + 1) % 3
-			_menu("", "Bots"))
-		_button("Graphics: " + ["Fast", "Balanced", "Beautiful"][quality], func():
-			quality = (quality + 1) % 3
-			_menu("", "Graphics"))
-	else:
-		first = _button("Resume", _resume)
+			for q in grid.get_children(): q.text = "" if record.has(q.get_index()) else "?"
+			b.text = "ON")
+		if p == c.paint: b.text = "ON"
+		grid.add_child(b)
+	box.add_child(says)
+	says.text = Avatar.PAINTS[c.paint][3]
+	_show_robot.call_deferred(c)
+	_gap()
+
+func _settings_page(c: Controls) -> void:
+	if game == null: _button("Graphics:  " + ["Fast", "Balanced", "Beautiful"][quality], func():
+		quality = (quality + 1) % 3
+		_menu("", "Graphics"))
 	var count := DisplayServer.get_screen_count()
 	if count > 1:
-		_button("Monitor: %d of %d" % [get_window().current_screen + 1, count], func():
+		_button("Monitor:  %d of %d" % [get_window().current_screen + 1, count], func():
 			c.screen = (get_window().current_screen + 1) % count
 			c.save()
 			await _place_window(c)
 			_menu("", "Monitor"))
-	_button("Window: " + ("Movable" if c.windowed else "Full screen"), func():
+	_button("Window:  " + ("Movable" if c.windowed else "Full screen"), func():
 		c.windowed = not c.windowed
 		c.screen = get_window().current_screen
 		c.save()
 		await _place_window(c)
 		_menu("", "Window"))
-	_button("Look speed: %d%%" % roundi(c.sens * 100), func():
+	_button("Look speed:  %d%%" % roundi(c.sens * 100), func():
 		c.sens = 0.5 if c.sens >= 1.99 else c.sens + 0.25
 		c.save()
 		_menu("", "Look"))
-	_button("Invert look: " + ("On" if c.invert else "Off"), func():
+	_button("Invert look:  " + ("On" if c.invert else "Off"), func():
 		c.invert = not c.invert
 		c.save()
 		_menu("", "Invert"))
-	_button("Movement: " + String(Rules.WEIGHTS[c.heft]), func():
+	_button("Movement:  " + String(Rules.WEIGHTS[c.heft]), func():
 		c.heft = (c.heft + 1) % 3
 		c.save()
 		_menu("", "Movement"))
-	_button("Vibration: " + ["Off", "Light", "Normal", "Strong"][c.buzz], func():
+	_button("Vibration:  " + ["Off", "Light", "Normal", "Strong"][c.buzz], func():
 		c.buzz = (c.buzz + 1) % 4
 		c.save()
 		c.using_pad = true
 		c.recoil(Rules.GUNS[4]) # feel the choice at once
 		_menu("", "Vibration"))
-	_button("Quit" if game == null else "Leave match", func():
-		if game: _leave("")
-		else: get_tree().quit())
-	box.add_child(note)
-	note.text = message if message != "" else pad_line()
-	first.grab_focus()
-	if keep != "": # stay on the line that was just changed
-		for b in box.get_children(): if b is Button and b.text.begins_with(keep): b.grab_focus()
+	_button("Credits", func(): _turn_to("credits"))
+	_gap()
+
+# Everything on one screen, so a gamepad has nothing to scroll. The makers under CC BY have to be named; with links in assets/credits.txt.
+func _credits_page() -> void:
+	var makers := {}
+	var who := ""
+	var free := false
+	var words := ""
+	for l in FileAccess.get_file_as_string("res://assets/credits.txt").split("\n"):
+		if l.begins_with("Given freely"): free = true
+		if free: words += l + "\n"
+		elif l.begins_with("  "): makers.get_or_add(who, {})[l.strip_edges().get_slice(" (CC", 0)] = true
+		elif l != "": who = l
+	var top := "Clothes, hair and glasses of the people: MakeHuman community (makehumancommunity.org), licensed CC BY 3.0 and 4.0 (creativecommons.org), adapted for this game.\n"
+	for m in makers: top += "%s:  %s\n" % [m, ", ".join(makers[m].keys())]
+	for q in [[top, 20], [words.replace("  ", ""), 20]]:
+		var l := Label.new()
+		l.text = q[0]
+		l.custom_minimum_size.x = 1500
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		l.add_theme_font_size_override("font_size", q[1])
+		l.add_theme_color_override("font_color", Color(0.93, 0.90, 0.82, 0.85))
+		box.add_child(l)
 
 func _resume() -> void:
 	if args.has("auto"): print("RESUMED")
@@ -347,6 +477,7 @@ func _leave(why: String) -> void:
 		game.queue_free()
 		game = null
 	_stop_server()
+	page = ""
 	_menu(why)
 
 func _stop_server() -> void:
@@ -357,10 +488,16 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST or what == NOTIFICATION_EXIT_TREE: _stop_server()
 
 func _input(e: InputEvent) -> void:
+	if menu.visible and page != "" and e.is_action_pressed("ui_cancel"):
+		_turn_to("")
+		get_viewport().set_input_as_handled()
+		return
 	if game and (e.is_action_pressed("ui_cancel") and e is InputEventKey or (e is InputEventJoypadButton and e.pressed and e.button_index == JOY_BUTTON_START)):
-		if menu.visible: _resume()
+		if menu.visible and page != "": _turn_to("")
+		elif menu.visible: _resume()
 		else:
 			game.paused = true
+			page = ""
 			_menu()
 		get_viewport().set_input_as_handled()
 
@@ -488,6 +625,7 @@ func _process(dt: float) -> void:
 	if menu.visible and robot and is_instance_valid(robot) and game == null:
 		robot.show_state(Vector3.ZERO, Time.get_ticks_msec() / 1000.0 * 0.5 + PI, 0, true, false, false, 2, true, 0, dt)
 	if game == null and args.has("menushot"):
+		if elapsed == 0.0 and args.has("page"): _turn_to(args.page)
 		elapsed += dt
 		if elapsed > 3.0:
 			get_viewport().get_texture().get_image().save_png(args.menushot)

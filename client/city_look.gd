@@ -37,6 +37,17 @@ static func light(s: Scenery, q: int) -> void:
 	l.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS if q > 0 else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	l.directional_shadow_max_distance = [90.0, 140.0, 200.0][q]
 	l.directional_shadow_blend_splits = q == 2
+	if q > 0: # a little light from the open sky opposite, and less off the ground, or shady streets and rooms are too dark to fight in
+		for v in [[sun() * Vector3(1, -0.75, 1), Color(0.86, 0.91, 1.0), 0.85], [sun() * Vector3(-0.6, 0.8, -1), Color(1.0, 0.92, 0.82), 0.50]]:
+			var f := DirectionalLight3D.new()
+			s.add_child(f)
+			f.look_at_from_position(Vector3.ZERO, v[0])
+			f.light_color = v[1]
+			f.light_energy = v[2]
+			f.light_specular = 0.0
+			f.light_cull_mask = 0xFFFFF & ~2
+			f.light_bake_mode = Light3D.BAKE_DISABLED
+			f.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_ONLY
 	var mat := ShaderMaterial.new()
 	mat.shader = load("res://world/shaders/city_sky.gdshader")
 	mat.set_shader_parameter("sun_dir", sun())
@@ -48,7 +59,7 @@ static func light(s: Scenery, q: int) -> void:
 	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	e.ambient_light_color = Color(0.86, 0.90, 0.96)
 	e.ambient_light_sky_contribution = 0.45
-	e.ambient_light_energy = 0.62
+	e.ambient_light_energy = 0.85
 	e.tonemap_mode = Environment.TONE_MAPPER_AGX
 	e.tonemap_exposure = 1.05
 	e.glow_enabled = q > 0
@@ -65,6 +76,14 @@ static func light(s: Scenery, q: int) -> void:
 	e.ssao_radius = 1.6
 	e.ssao_intensity = 2.2
 	e.ssr_enabled = q == 2
+	if q > 0: # light thrown back by walls and pavements, and out of shop windows
+		e.sdfgi_enabled = not OS.get_cmdline_user_args().has("nogi")
+		e.sdfgi_cascades = 3
+		e.sdfgi_min_cell_size = 0.7
+		e.sdfgi_use_occlusion = true
+		e.sdfgi_bounce_feedback = 0.5
+		e.sdfgi_energy = 4.2
+		e.sdfgi_read_sky_light = true
 	var we := WorldEnvironment.new()
 	we.environment = e
 	s.add_child(we)
@@ -134,8 +153,10 @@ static func build(s: Scenery, q: int) -> void:
 	_crowns(s, stone, iron)
 	_halls(s, stone)
 	_escapes(s, iron)
-	_greens(s, q)
+	Plants.build(s, q)
 	_street(s, stone, iron)
+	Grit.scraps(s, q)
+	Grit.finish(s)
 	_screens(s, iron)
 	PlacesLook.build(s, q)
 	_highline(s, iron)
@@ -184,7 +205,7 @@ static func _towers(s: Scenery, stone: Material) -> void:
 			for k in 3: s.slab(Kit.shell(Color(0.02, 0.04, 0.10), 0.15, 0.6), top + Vector3(z.x * 0.3, 1.2, (k - 1) * 2.0), Vector3(z.x * 0.24, 0.06, 1.5), Basis(Vector3.RIGHT, 0.45))
 	for t in a.rounds_: if t[1] > 10: # the arena drum
 		s.put(facade(City.STONE), Transform3D(Basis.from_scale(Vector3(t[1], t[2], t[1])), t[0] + Vector3(0, t[2] / 2, 0)), Kit.tube(1.0, 1.0, 1.0, 64))
-	many(s, hedge[0], hedge[1], 260.0, false)
+	Plants.bushes(s, "bush_a", hedge[1], 1, 260.0)
 
 # What sticks out of the walls near the street: awnings, hanging signs, brackets under the cornices, air conditioners,
 # and stone round the windows of the buildings you can enter. None of it is solid.
@@ -249,129 +270,7 @@ static func _dressing(s: Scenery, stone: Material, iron: Material) -> void:
 
 static func facade_trim() -> Material: return Kit.shell(Color(0.33, 0.17, 0.11), 0.8, 0.0)
 
-static func _hedge() -> Array:
-	if not made.has("hedge"): made["hedge"] = _leaf_ball(70, Vector3(0.95, 0.55, 0.6), 0.42, _leaf_mat(Color(0.10, 0.24, 0.06), Color(0.24, 0.36, 0.10)), 4, 0.35)
-	return [made["hedge"], []]
-
-static func _leaf_mat(a: Color, b: Color) -> ShaderMaterial:
-	if not made.has("leaf"): # one spray of leaves, drawn once
-		var n := 128
-		var img := Image.create(n, n, false, Image.FORMAT_RGBA8)
-		img.fill(Color(0.5, 0.5, 0.5, 0))
-		var r := RandomNumberGenerator.new()
-		r.seed = 2
-		for k in 34:
-			var c := Vector2(r.randf_range(18, n - 18), r.randf_range(18, n - 18))
-			if c.distance_to(Vector2(n, n) / 2) > 50: continue
-			var ang := r.randf() * TAU
-			var long := r.randf_range(12, 18)
-			var tone := r.randf_range(0.35, 1.0)
-			for y in range(-18, 19):
-				for x in range(-18, 19):
-					var p := Vector2(x, y).rotated(ang)
-					var w := long * 0.42 * (1.0 - pow(absf(p.x) / long, 1.6))
-					if absf(p.x) < long and absf(p.y) < w:
-						var at := Vector2i(c) + Vector2i(x, y)
-						if at.x >= 0 and at.y >= 0 and at.x < n and at.y < n: img.set_pixelv(at, Color(tone * (0.72 if absf(p.y) < 0.8 else 1.0), 0.5, 0.5, 1))
-		img.generate_mipmaps()
-		made["leaf"] = ImageTexture.create_from_image(img)
-	var m := ShaderMaterial.new()
-	m.shader = load("res://world/shaders/leaves.gdshader")
-	m.set_shader_parameter("leaf", made["leaf"])
-	m.set_shader_parameter("tone", a)
-	m.set_shader_parameter("tone2", b)
-	return m
-
-# Leaf cards spread over a few overlapping balls
-static func _leaf_ball(cards: int, size: Vector3, card: float, m: Material, balls: int, sd: float) -> ArrayMesh:
-	var st := SurfaceTool.new()
-	_cards(st, cards, size, card, balls, sd, Vector3.ZERO)
-	var mesh := st.commit()
-	mesh.surface_set_material(0, m)
-	return mesh
-
-static func _cards(st: SurfaceTool, cards: int, size: Vector3, card: float, balls: int, sd: float, at: Vector3) -> void:
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var r := RandomNumberGenerator.new()
-	r.seed = int(sd * 1000)
-	var mids: Array = []
-	for b in balls: mids.append([Vector3(r.randf_range(-0.5, 0.5), r.randf_range(-0.35, 0.45), r.randf_range(-0.5, 0.5)) * size, r.randf_range(0.5, 0.72)])
-	for i in cards:
-		var b: Array = mids[i % balls]
-		var d := Vector3(r.randfn(), r.randfn() * 0.9 + 0.25, r.randfn()).normalized()
-		var p: Vector3 = b[0] + d * size * b[1] * r.randf_range(0.72, 1.0)
-		var up := (p / size).normalized()
-		var x := d.cross(Vector3(r.randfn(), r.randfn(), r.randfn())).normalized()
-		var y := d.cross(x).normalized().rotated(x, r.randf_range(-0.7, 0.7))
-		var half := card * r.randf_range(0.75, 1.25)
-		var deep := clampf(0.35 + 0.65 * (p.y / size.y * 0.5 + 0.5) * (p / size).length(), 0, 1)
-		var c := Color(clampf(p.length(), 0, 1), r.randf(), deep)
-		for v in [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]]:
-			st.set_color(c)
-			st.set_normal((up * 0.8 + d * 0.4).normalized())
-			st.set_uv(Vector2(v[0] * 0.5 + 0.5, v[1] * 0.5 + 0.5))
-			st.add_vertex(at + p + (x * v[0] + y * v[1]) * half)
-
-static func _tree(kind: int, detail: int) -> ArrayMesh: # one metre tall in spirit: scaled by height / 8
-	var k := "tree%d%d" % [kind, detail]
-	if made.has(k): return made[k]
-	var bark := Kit.shell(Color(0.28, 0.22, 0.17), 0.95, 0.0)
-	var kit := Kit.new()
-	kit.add(Kit.tube(0.09, 0.15, 3.6, 8), bark, Vector3(0, 1.75, 0))
-	for i in 5: kit.add(Kit.tube(0.03, 0.085, 2.4, 5), bark, Vector3(0, 4.0, 0) + Vector3(cos(i * 1.26), 0.15, sin(i * 1.26)) * 0.62, Vector3(sin(i * 1.26) * 36, 0, -cos(i * 1.26) * 36))
-	var mesh := kit.build()
-	var tones: Array = [[Color(0.10, 0.23, 0.05), Color(0.27, 0.38, 0.09)], [Color(0.72, 0.30, 0.36), Color(0.88, 0.56, 0.58)], [Color(0.20, 0.32, 0.09), Color(0.48, 0.50, 0.16)]][kind]
-	var st := SurfaceTool.new()
-	_cards(st, [150, 260, 420][detail], Vector3(2.5, 2.15, 2.5), [0.62, 0.50, 0.42][detail], 8, 0.7 + kind, Vector3(0, 5.6, 0))
-	st.commit(mesh)
-	mesh.surface_set_material(mesh.get_surface_count() - 1, _leaf_mat(tones[0], tones[1]))
-	made[k] = mesh
-	return mesh
-
-static func _greens(s: Scenery, q: int) -> void:
-	var a := s.arena
-	var r := RandomNumberGenerator.new()
-	r.seed = 6
-	for kind in 3:
-		var spots: Array = []
-		for g in a.greens:
-			if g[2] != kind: continue
-			var k: float = g[1] / 8.0
-			spots.append(Transform3D(Basis(Vector3.UP, r.randf() * TAU).scaled(Vector3(k * r.randf_range(0.9, 1.15), k, k * r.randf_range(0.9, 1.15))), g[0]))
-			if absf(g[0].y - City.Y) < 0.02: # a square of earth in the pavement
-				s.slab(Kit.shell(Color(0.10, 0.075, 0.05), 1.0, 0.0), g[0] + Vector3(0, 0.0, 0), Vector3(1.2, 0.05, 1.2))
-				s.slab(Kit.shell(Color(0.05, 0.05, 0.05), 0.6, 0.4), g[0] + Vector3(0, 0.02, 0), Vector3(1.32, 0.03, 1.32))
-		many(s, _tree(kind, q), spots, 0.0, true, 48.0)
-	# grass standing up out of the lawns
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for i in 9:
-		var ang := r.randf() * TAU
-		var at := Vector3(r.randf_range(-0.22, 0.22), 0, r.randf_range(-0.22, 0.22))
-		var side := Vector3(cos(ang), 0, sin(ang)) * 0.010
-		var tip := at + Vector3(r.randf_range(-0.09, 0.09), r.randf_range(0.07, 0.16), r.randf_range(-0.09, 0.09))
-		for v in [[at - side, 0.45], [at + side, 0.45], [tip, 1.0]]:
-			st.set_normal(Vector3.UP)
-			st.set_color(Color(v[1], v[1], v[1]))
-			st.add_vertex(v[0])
-	var tuft := st.commit()
-	var gm := StandardMaterial3D.new()
-	gm.albedo_color = Color(0.30, 0.43, 0.13)
-	gm.vertex_color_use_as_albedo = true
-	gm.cull_mode = BaseMaterial3D.CULL_DISABLED
-	gm.roughness = 0.9
-	tuft.surface_set_material(0, gm)
-	var tufts: Array = []
-	for i in [9000, 20000, 44000][q]:
-		var x := r.randf_range(-70, 42)
-		var z := r.randf_range(-198, -94)
-		if i % 9 == 0:
-			x = r.randf_range(-1.5, 22.5)
-			z = r.randf_range(83, 103)
-		elif City.path(x, z) < 1.7: continue
-		var y := a.height(x, z)
-		if y > 1.4: tufts.append(Transform3D(Basis(Vector3.UP, r.randf() * TAU).scaled(Vector3.ONE * r.randf_range(0.7, 1.3)), Vector3(x, y - 0.02, z)))
-	many(s, tuft, tufts, [28.0, 42.0, 60.0][q], false, 16.0)
+static func _hedge() -> Array: return [Plants.shape("bush_a", 0), []]
 
 static func _escapes(s: Scenery, iron: Material) -> void:
 	for h in s.arena.houses:
@@ -526,11 +425,10 @@ static func _street(s: Scenery, stone: Material, iron: Material) -> void:
 		var z: Vector3 = q[2]
 		var b := t.basis
 		match q[0]:
+			"bags", "skip", "press", "basket", "works": Grit.piece(s, q[0], t, z, r)
 			"planter", "bed":
 				s.slab(stone, t * Vector3(0, z.y * 0.42, 0), Vector3(z.x, z.y * 0.84, z.z), b)
-				var long := maxf(z.x, z.z)
-				var way := Vector3(0, 0, 1) if z.z >= z.x else Vector3(1, 0, 0)
-				for k in maxi(1, int(long / 1.1)): hedge[1].append(Transform3D(b * Basis(Vector3.UP, (0.0 if z.x > z.z else PI / 2)) * Basis.from_scale(Vector3(0.95, 0.75 + r.randf() * 0.5, minf(z.x, z.z) * 0.85)), t * (way * (-long / 2 + (k + 0.5) * long / maxi(1, int(long / 1.1))) + Vector3(0, z.y * 0.95, 0))))
+				s.slab(Kit.shell(Color(0.15, 0.105, 0.07), 1.0, 0.0), t * Vector3(0, z.y * 0.82, 0), Vector3(z.x - 0.14, z.y * 0.08, z.z - 0.14), b)
 			"stand": # newsstand
 				s.slab(green, t * Vector3(0, z.y / 2, 0), Vector3(z.x, z.y, z.z), b)
 				s.slab(steel, t * Vector3(-0.15, z.y + 0.05, 0), Vector3(z.x + 0.7, 0.10, z.z + 0.4), b)
@@ -578,7 +476,6 @@ static func _street(s: Scenery, stone: Material, iron: Material) -> void:
 				for x in [-1, 1]:
 					s.slab(stone, t * Vector3(x * 0.24, 2.15, -0.45), Vector3(0.14, 0.3, 0.14), b)
 					s.slab(stone, t * Vector3(x * 0.26, 0.95, -0.95), Vector3(0.24, 0.24, 0.9), b)
-	many(s, hedge[0], hedge[1], 140.0, true)
 	for q in a.posts: # lamp, street names, crossing lights
 		var p: Vector3 = q[0]
 		s.put(iron, Transform3D(Basis.from_scale(Vector3(0.075, 6.2, 0.075)), p + Vector3(0, 3.1, 0)), pole)

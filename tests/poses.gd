@@ -13,7 +13,7 @@ func _ready() -> void:
 	var kind := -1
 	for a in OS.get_cmdline_user_args(): if a.begins_with("body="): kind = int(a.trim_prefix("body="))
 	for i in list.size():
-		var q: Array = list[i]; var a := Avatar.new(); add_child(a); a.setup(i if kind < 0 else kind, i + 1); a.position = Vector3((i % 5 - 2) * 1.7, 0, (i / 5) * -3.4)
+		var q: Array = list[i]; var a := Avatar.new(); add_child(a); a.setup(i if kind < 0 else kind, i + 1, i + 6 if OS.get_cmdline_user_args().has("earned") else -1); a.position = Vector3((i % 5 - 2) * 1.7, 0, (i / 5) * -3.4)
 		for s in int(q[8] * 60): a.show_state(q[1], PI, q[2], q[3], q[4], q[5], q[6], q[7], 0, 1 / 60.0)
 		var h: Vector3 = a.to_local(a.part.head.global_transform * Vector3(0, 0.110, 0))
 		var gap := {}
@@ -21,7 +21,7 @@ func _ready() -> void:
 		print("POSE %-7s head %.2f m high, %.2f forward (hitbox %.2f)  hand gap %s" % [q[0], h.y, -h.z, 1.17 if q[5] else 1.62, gap if q[6] >= 0 else "-"])
 	var vp := SubViewport.new(); vp.size = Vector2i(1920, 1080); vp.world_3d = get_world_3d(); vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS; vp.msaa_3d = Viewport.MSAA_4X; add_child(vp)
 	var cam := Camera3D.new(); vp.add_child(cam); cam.make_current()
-	for v in [["row1", Vector3(1.2, 1.7, 6.6), Vector3(0, 0.95, 0), 58.0], ["row2", Vector3(-1.2, 1.9, -0.9), Vector3(-1.1, 1.0, -3.4), 90.0], ["back", Vector3(3.4, 2.0, -3.0), Vector3(-0.6, 0.9, 0), 62.0], ["close", Vector3(-4.4, 1.7, 2.0), Vector3(-3.3, 1.2, 0), 50.0]]:
+	for v in [["row1", Vector3(1.2, 1.7, 6.6), Vector3(0, 0.95, 0), 58.0], ["row2", Vector3(-1.2, 1.9, -0.9), Vector3(-1.1, 1.0, -3.4), 90.0], ["back", Vector3(3.4, 2.0, -3.0), Vector3(-0.6, 0.9, 0), 62.0], ["close", Vector3(-4.4, 1.7, 2.0), Vector3(-3.3, 1.2, 0), 50.0], ["rear", Vector3(-4.2, 1.7, -2.2), Vector3(-2.6, 1.1, 0), 62.0]]:
 		cam.look_at_from_position(v[1], v[2]); cam.fov = v[3]
 		for i in 8: await get_tree().process_frame
 		await RenderingServer.frame_post_draw

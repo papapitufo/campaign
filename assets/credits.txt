@@ -1,0 +1,73 @@
+CAMPAIGN: CREDITS
+
+Clothes, hair and glasses of the people, from the MakeHuman community (makehumancommunity.org).
+Licensed under Creative Commons Attribution (CC BY), https://creativecommons.org/licenses/by/4.0/ and https://creativecommons.org/licenses/by/3.0/
+Changed for this game: fitted, trimmed, combined and in part re-dyed.
+
+culturalibre
+  bowler hat (CC BY) https://www.makehumancommunity.org/node/3089
+  don quixote hat (CC BY) https://www.makehumancommunity.org/node/3037
+  moustache (CC BY) https://www.makehumancommunity.org/node/2872
+
+culturalibre (from an original by yanix)
+  sneakers (CC BY) https://www.makehumancommunity.org/node/2555 original: https://sketchfab.com/3d-models/brown-sneakers-e6c51d2e77d945d1a0efbca530fb4b5b
+
+Elvaerwyn
+  50s updo (CC BY) https://www.makehumancommunity.org/node/2001
+  braid bun (CC BY) https://www.makehumancommunity.org/node/2177
+  hooded sweat jacket (CC BY) https://www.makehumancommunity.org/node/1450
+  katherine hair (CC BY) https://www.makehumancommunity.org/node/1863
+  lady hippy hair (CC BY) https://www.makehumancommunity.org/node/1812
+  male boho top (CC BY) https://www.makehumancommunity.org/node/1808
+  male coveralls (CC BY) https://www.makehumancommunity.org/node/2698
+  male flat cap (CC BY 4.0) https://www.makehumancommunity.org/node/1814
+  male shirt tie tucked (CC BY) https://www.makehumancommunity.org/node/1799
+  male shirt untucked (CC BY) https://www.makehumancommunity.org/node/1800
+  male trilby hat (CC BY) https://www.makehumancommunity.org/node/1413
+  male trouser (CC BY) https://www.makehumancommunity.org/node/1796
+  male trouser with chain (CC BY) https://www.makehumancommunity.org/node/1805
+  maxwell hair (CC BY) https://www.makehumancommunity.org/node/1639
+  micky afro (CC BY) https://www.makehumancommunity.org/node/2817
+  scruffy beard (CC BY) https://www.makehumancommunity.org/node/2611
+  that 80s babe hair (CC BY) https://www.makehumancommunity.org/node/2174
+  unisex chef hat (CC BY) https://www.makehumancommunity.org/node/2967
+  wavy bob (CC BY) https://www.makehumancommunity.org/node/1551
+
+janexx
+  old female sweater (CC BY) https://www.makehumancommunity.org/node/2767
+
+Mindfront
+  female trousers (CC BY 4.0) https://www.makehumancommunity.org/node/790
+  fishing hat (CC BY 4.0) https://www.makehumancommunity.org/node/337
+  knitted hat (CC BY 4.0) https://www.makehumancommunity.org/node/745
+  knitted sweater (CC BY 4.0) https://www.makehumancommunity.org/node/660
+  knitted sweater (CC BY 4.0) https://www.makehumancommunity.org/node/661
+  lusekofta (CC BY 4.0) https://www.makehumancommunity.org/node/1527
+  male trousers (CC BY 4.0) https://www.makehumancommunity.org/node/746
+  male trousers (CC BY 4.0) https://www.makehumancommunity.org/node/1497
+  patrol cap (CC BY 4.0) https://www.makehumancommunity.org/node/841
+  shoes monk strap female (CC BY 4.0) https://www.makehumancommunity.org/node/621
+  shoes monk strap male (CC BY 4.0) https://www.makehumancommunity.org/node/622
+  shoes oxford male (CC BY 4.0) https://www.makehumancommunity.org/node/620
+
+punkduck
+  comfortable sneakers (CC BY 3.0) https://www.makehumancommunity.org/node/438
+  female tight jeans (CC BY 3.0) https://www.makehumancommunity.org/node/391
+  glasses modern form (CC BY 3.0) https://www.makehumancommunity.org/node/427
+  lace up blouse (CC BY 4.0) https://www.makehumancommunity.org/node/1775
+  male classic jeans (CC BY 4.0) https://www.makehumancommunity.org/node/1655
+  off-shoulder long-sleeve top (CC BY 3.0) https://www.makehumancommunity.org/node/791
+  running shoes (CC BY 3.0) https://www.makehumancommunity.org/node/570
+  sun visor sports visor (CC BY 3.0) https://www.makehumancommunity.org/node/694
+  wireless headset (CC BY 4.0) https://www.makehumancommunity.org/node/1428
+
+Given freely by their makers (CC0), with thanks
+  Margaret Toigo, Rehman Polanski, spamrakuen, Sagerfrog, The Base Mesh, Cortu, Joel Palmius, culturalibre: more clothes, beards and glasses
+  MakeHuman: the bodies and skins of the people
+  Quaternius: the animation library
+  Poly Haven and ambientCG: materials, props, plants and leaves
+  The Free Firearm Sound Library; Metal footsteps on concrete (opengameart.org)
+
+Street plan of Meridian: NYC Building Footprints, NYC Open Data
+Lettering: Barlow Condensed, Copyright 2017 The Barlow Project Authors, SIL Open Font License 1.1 (assets/fonts/OFL.txt)
+Engine: Godot Engine, MIT license, godotengine.org/license

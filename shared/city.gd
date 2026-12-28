@@ -236,7 +236,7 @@ static func _landmarks(a: Arena) -> void:
 	for k in 6: thing(a, "shelf", Transform3D(Basis.IDENTITY, Vector3(29.5 + (k % 3) * 3.4, Y + 0.04, 86.5 + (k / 3) * 13.0)), Vector3(0.6, 2.1, 5.0))
 	for k in 3: a.loot_spots.append(Vector3(31.2 + k * 2.6, Y, 93 + (k - 1) * 3.0))
 	for s in [-1, 1]: thing(a, "beast", Transform3D(Basis(Vector3.UP, -PI / 2), Vector3(42.4, Y, 93 + s * 6.4)), Vector3(1.0, 1.9, 2.4))
-	for k in 14: tree(a, Vector3(-1.5 + (k / 2) * 3.6, Y, 80.5 if k % 2 else 105.5), 7.0 + r.randf() * 2.0, 0)
+	for k in 14: tree(a, Vector3(-1.5 + (k / 2) * 3.6, Y, 80.5 if k % 2 else 105.5), 8.0 + r.randf() * 2.0, 3, 0.0 if k % 2 else PI)
 	for k in 5: thing(a, "planter", Transform3D(Basis(Vector3.UP, (k % 2) * PI / 2), Vector3(1.0 + k * 4.4, Y, 88 + (k * 5) % 11)), Vector3(2.2, 0.9, 1.2))
 	for k in 3: a.loot_spots.append(Vector3(3.0 + k * 7, Y, 93))
 	# the round arena at 33rd
@@ -274,8 +274,8 @@ static func thing(a: Arena, kind: String, t: Transform3D, size: Vector3) -> void
 	var turned := absf(t.basis.x.x) < 0.7
 	a.block(t.origin.x, t.origin.z, size.z if turned else size.x, size.x if turned else size.z)
 
-static func tree(a: Arena, at: Vector3, h: float, kind: int) -> void:
-	a.greens.append([at, h, kind])
+static func tree(a: Arena, at: Vector3, h: float, kind: int, yaw := 0.0) -> void:
+	a.greens.append([at, h, kind, yaw])
 	a.rounds_.append([at, 0.16 + h * 0.008, h * 0.5])
 
 # The garden walkway over the west side
@@ -301,7 +301,7 @@ static func _highline(a: Arena) -> void:
 			a.block(x + s * 2.4, z, 0.6, 0.6)
 		var side := -1.0 if r.randf() < 0.5 else 1.0
 		thing_up(a, "bed", Vector3(x + side * 1.9, Y + DECK, z + 4), Vector3(1.8, 0.65, r.randf_range(3.5, 6.5)))
-		if r.randf() < 0.5: a.greens.append([Vector3(x + side * 1.9, Y + DECK + 0.5, z + 4), r.randf_range(3.6, 5.0), 2])
+		if r.randf() < 0.5: a.greens.append([Vector3(x + side * 1.9, Y + DECK + 0.5, z + 4), r.randf_range(3.6, 5.0), 2, 0.0])
 		if r.randf() < 0.30: a.inside.append([Vector3(x - side * 1.0, Y + DECK + 0.05, z + 1), -1]); a.loot_spots.append(a.inside[-1][0])
 		z += 14.0
 	for q in [[-30.0, 1], [15.0, -1], [92.0, 1], [132.0, -1]]: a.ladders.append([Transform3D(Basis(Vector3.UP, PI / 2 * q[1]), Vector3(x + 3.3 * q[1], Y, q[0])), DECK + 0.85])
@@ -328,6 +328,14 @@ static func _park(a: Arena) -> void:
 		if p.y < 1.6 or edge(p.x, p.z) > 198 or path(p.x, p.z) < 2.6: continue
 		if a.greens.any(func(g): return Vector2(g[0].x - p.x, g[0].z - p.z).length() < 6.2) or Vector2(p.x - 25, p.z + 140).length() < 13 or absf(p.x - bridge.x) < 3 and absf(p.z - bridge.z) < 30: continue
 		tree(a, p - Vector3(0, 0.1, 0), pr.randf_range(7.5, 12.5), 1 if pr.randf() < 0.16 else 0)
+	for i in 900: # bushes, in drifts
+		var p := Vector3(pr.randf_range(-69, 41), 0, pr.randf_range(-197, -95))
+		var size := pr.randf_range(0.95, 1.55)
+		var look := pr.randf()
+		p.y = a.height(p.x, p.z)
+		if p.y < 2.3 or edge(p.x, p.z) > 197 or path(p.x, p.z) < 2.9 or Vector2(p.x - 25, p.z + 140).length() < 11 or absf(p.x - bridge.x) < 3.4 and absf(p.z - bridge.z) < 32: continue
+		if sin(p.x * 0.17 + 1.0) + sin(p.z * 0.21) + sin((p.x + p.z) * 0.09) < 0.75 or a.bushes.any(func(b): return b[0].distance_to(p) < 1.7): continue
+		a.bushes.append([p, size, 2 if look < 0.10 else (1 if look < 0.45 else 0)])
 	for i in 14: # grey outcrops
 		var p := Vector3(pr.randf_range(-62, 36), 0, pr.randf_range(-188, -102))
 		p.y = a.height(p.x, p.z)
@@ -353,6 +361,8 @@ static func _clear(a: Arena, p: Vector3, room: float) -> bool: # not in a doorwa
 		if absf(q.x) < h[1] / 2 + 1.0 and absf(q.z) < h[2] / 2 + 1.0: return false
 		for d: Transform3D in h[5]: if d.origin.distance_to(p) < room + 3.4: return false
 	return a.open(p.x, p.z) and a.open(p.x + room, p.z) and a.open(p.x - room, p.z) and a.open(p.x, p.z + room) and a.open(p.x, p.z - room)
+
+static func _model(tint: int) -> int: return [Cars.SEDAN, Cars.SEDAN, Cars.SEDAN, Cars.SEDAN, Cars.SEDAN, Cars.TRUCK, Cars.SUV, Cars.SUV, Cars.COUPE, Cars.VAN][posmod(tint, 10)]
 
 static func _streets(a: Arena) -> void:
 	var r := a.rng
@@ -383,11 +393,15 @@ static func _streets(a: Arena) -> void:
 		var bus := r.randf() < 0.07 and absf(q[0].x - Rail.LINES[1].x) > 8.0
 		var t := Transform3D(Basis(Vector3.UP, q[1] + r.randf_range(-0.04, 0.04)), q[0])
 		var tint := r.randi()
-		a.rides.append([t, Cars.BUS if bus else [0, 0, 0, 0, 0, 0, 2, 2, 3, 4][posmod(tint, 10)], tint])
+		var kind: int = Cars.BUS if bus else _model(tint)
+		if kind == Cars.TRUCK and a.rides.any(func(g): return (g[0] as Transform3D).origin.distance_squared_to(t.origin) < 64.0): kind = Cars.SEDAN # a truck needs room to pull out
+		if a.rides.any(func(g): return g[1] == Cars.TRUCK and (g[0] as Transform3D).origin.distance_squared_to(t.origin) < 64.0): continue
+		a.rides.append([t, kind, tint])
 		if bus:
 			a.block(q[0].x, q[0].z, 3.0 if absf(t.basis.x.x) > 0.7 else 9.6, 9.6 if absf(t.basis.x.x) > 0.7 else 3.0)
 		else:
-			a.block(q[0].x, q[0].z, 2.0 if absf(t.basis.x.x) > 0.7 else 4.5, 4.5 if absf(t.basis.x.x) > 0.7 else 2.0)
+			var long := 6.0 if kind == Cars.TRUCK else 4.5
+			a.block(q[0].x, q[0].z, 2.0 if absf(t.basis.x.x) > 0.7 else long, long if absf(t.basis.x.x) > 0.7 else 2.0)
 			if r.randf() < 0.10: a.loot_spots.append(q[0] + t.basis * Vector3(1.9 * signf(r.randf() - 0.5), 0, 0))
 	# pavements: trees, stands, planters, stairs down to the trains
 	var walk: Array = []
@@ -406,7 +420,9 @@ static func _streets(a: Arena) -> void:
 		if absf(p.x - Rail.LINES[1].x) < 7.0 and p.z > Rail.STOPS[0] - 21.0 and p.z < Rail.STOPS[3] + 19.0: # under the elevated line
 			if roll < 0.44 or a.legs.any(func(z): return absf(z - p.z) < 1.9): continue
 		if absf(p.x - Rail.LINES[0].x) < 8.0 and Rail.STOPS.any(func(z): return absf(absf(p.z - z) - Rail.HALL - 6.8) < 5.6): continue # stairs to the trains
-		if roll < 0.44: tree(a, p, r.randf_range(5.5, 8.0), 1 if n % 7 == 0 else 0)
+		if roll < 0.44:
+			var h := r.randf_range(7.6, 10.4)
+			if absf(p.x - HIGHLINE) > 6.0: _street_tree(a, p, h)
 		elif roll < 0.53: thing(a, "planter", t, Vector3(0.9, 0.85, 2.4))
 		elif roll < 0.59:
 			thing(a, "stand", t, Vector3(1.5, 2.4, 2.6))
@@ -420,10 +436,15 @@ static func _streets(a: Arena) -> void:
 		elif roll < 0.86: a.folk.append([Transform3D(Basis(Vector3.UP, r.randf() * TAU), p), "Sweep", "cleaner", r.randi()])
 		elif roll < 0.885: a.folk.append([Transform3D(Basis(Vector3.UP, r.randf() * TAU), p), "Hold", "cleaner", r.randi()])
 		elif roll < 0.99: a.folk.append([Transform3D(Basis(Vector3.UP, r.randf() * TAU), p), "Idle_Talking" if r.randf() < 0.5 else "Idle", "shopper" if r.randf() < 0.5 else "commuter", r.randi()])
+	_clutter(a, corner)
+	_plant(a, walk, corner)
+	var pushers := {}
 	for x in [AVENUES[0], AVENUES[1], AVENUES[2], AVENUES[4]]: # people with deliveries, up and down close to the house fronts
 		for k in range(1, STREETS.size() - 1):
 			for s in [-1, 1]: if r.randf() < 0.45 and not (k == 4 and x == AVENUES[4]) and not PARK.has_point(Vector2(x + s * 6.3, STREETS[k] + 20)):
 				a.folk.append([Transform3D(Basis(Vector3.UP, PI), Vector3(x + s * 6.3, Y, STREETS[k] + 9.0)), "Push", "cleaner", r.randi(), 20.0])
+				pushers[Vector3i(int(x), k, s)] = true
+	_life(a, pushers)
 	for i in AVENUES.size(): # lamps and street signs on the corners
 		for k in STREETS.size():
 			for s in [[-1, -1], [1, 1]]:
@@ -431,3 +452,122 @@ static func _streets(a: Arena) -> void:
 				if PARK.has_point(Vector2(p.x, p.z)) or absf(p.x - broadway(p.z)) < 5.0 or not a.open(p.x, p.z) or edge(p.x, p.z) > 200: continue
 				a.posts.append([p, i, k, s[0]])
 				a.rounds_.append([p, 0.09, 6.0])
+
+# One kind of tree to a block, as the city plants them, leaning away from the walls
+static func _street_tree(a: Arena, p: Vector3, h: float) -> void:
+	var ax := 99.0
+	for x in AVENUES: if absf(p.x - x) < absf(ax): ax = p.x - x
+	var sz := 99.0
+	for z in STREETS: if absf(p.z - z) < absf(sz): sz = p.z - z
+	var along := absf(absf(ax) - 5.5) < 0.1
+	var kind := (3 if posmod(roundi((p.x - ax) / 20.0) + int(floor(p.z / 41.0)), 3) else 4) if along else (4 if posmod(roundi((p.z - sz) / 20.0) + int(floor(p.x / 60.0)), 4) else 5)
+	tree(a, p, h * (0.72 if kind == 5 else 0.92 if kind == 4 else 1.0), kind, (PI if ax > 0 else 0.0) if along else PI / 2 * signf(sz))
+
+# The gaps between: a tree every few steps wherever there is room for one
+static func _plant(a: Arena, walk: Array, corner: Callable) -> void:
+	var r := RandomNumberGenerator.new() # its own dice, so nothing else moves
+	r.seed = 23
+	var spots := walk.duplicate()
+	for x in AVENUES: for i in 60: spots.append([Vector3(x + (-5.5 if i % 2 else 5.5), Y, -192 + i * 6.5)]) # and the other side
+	for k in STREETS.size(): for i in 58: spots.append([Vector3(-188 + i * 6.6, Y, STREETS[k] + (WIDE[k] - 1.3) * (-1 if i % 2 else 1))])
+	for q in spots:
+		var p: Vector3 = q[0]
+		var h := r.randf_range(7.4, 10.6)
+		if r.randf() > 0.90 or PARK.has_point(Vector2(p.x, p.z)) or edge(p.x, p.z) > 198 or not a.open(p.x, p.z): continue
+		var near := 99.0 # off the corners, where people cross
+		for k in STREETS.size(): near = minf(near, absf(p.z - STREETS[k]) - WIDE[k])
+		if corner.call(p.x, AVENUES) < 9.0 and near < 1.9 if absf(corner.call(p.x, AVENUES) - 5.5) < 0.1 else corner.call(p.x, AVENUES) < AVE + 1.9: continue
+		if absf(p.x - broadway(p.z)) < 7.5 and p.z > -90 or absf(p.x - Rail.LINES[1].x) < 8.0 or absf(p.x - HIGHLINE) < 6.0: continue
+		if absf(p.x - Rail.LINES[0].x) < 8.0 and Rail.STOPS.any(func(z): return absf(absf(p.z - z) - Rail.HALL - 6.8) < 6.6): continue
+		if a.greens.any(func(g): return (g[0] as Vector3).distance_squared_to(p) < 34.0) or a.folk.any(func(g): return (g[0] as Transform3D).origin.distance_squared_to(p) < 1.7): continue
+		if a.things.any(func(t): return (t[1] as Transform3D).origin.distance_squared_to(p) < 2.9) or a.loot_spots.any(func(l): return l.distance_squared_to(p) < 1.0) or a.posts.any(func(l): return l[0].distance_squared_to(p) < 4.0): continue
+		if a.houses.any(func(g): return g.doors.any(func(d): return ((d as Transform3D) * Vector3(0, 0, 1.2)).distance_squared_to(p) < 3.2)) or a.halls.any(func(g): return g[5].any(func(d): return (d as Transform3D).origin.distance_squared_to(p) < 16.0)): continue
+		_street_tree(a, p, h)
+
+# Who is out and about: people on errands and robots on a stroll along the house fronts, a player with a few listeners, somebody at the roadworks,
+# somebody watering the trees. Nobody here is solid, so nothing else depends on them.
+static func _life(a: Arena, taken: Dictionary) -> void:
+	var r := RandomNumberGenerator.new()
+	r.seed = a.rng.seed + 9
+	var free := func(p: Vector3) -> bool: return a.open(p.x, p.z) and edge(p.x, p.z) < 197 and not PARK.has_point(Vector2(p.x, p.z))
+	var walls: Array[Rect2] = []
+	for t in a.towers: if t[0].y < 5.0: walls.append(Rect2(t[0].x - t[1].x / 2, t[0].z - t[1].z / 2, t[1].x, t[1].z).grow(0.35))
+	for h in a.houses: walls.append(Rect2(h.t.origin.x - h.w / 2, h.t.origin.z - h.d / 2, h.w, h.d).grow(0.35))
+	for h in a.halls: walls.append(Rect2(h[0].origin.x - h[1] / 2, h[0].origin.z - h[2] / 2, h[1], h[2]).grow(0.5))
+	var built := walls.duplicate()
+	for t in a.things: # as wide as they stand
+		var turned := absf(t[1].basis.x.x) < 0.7
+		var z := Vector2(t[2].z if turned else t[2].x, t[2].x if turned else t[2].z)
+		walls.append(Rect2(Vector2(t[1].origin.x, t[1].origin.z) - z / 2, z).grow(0.32))
+	for g in a.greens: walls.append(Rect2(g[0].x - 0.5, g[0].z - 0.5, 1, 1))
+	var lanes: Array = [] # [start, heading, length]
+	for x in AVENUES: for k in range(0, STREETS.size() - 1): for s in [-1, 1]:
+		if not taken.has(Vector3i(int(x), k, s)): lanes.append([Vector3(x + s * 6.35, Y, STREETS[k] + WIDE[k] + 1.5), PI, STREETS[k + 1] - WIDE[k + 1] - STREETS[k] - WIDE[k] - 3.0])
+	for k in range(1, STREETS.size()): for i in AVENUES.size() - 1: for s in [-1, 1]:
+		lanes.append([Vector3(AVENUES[i] + AVE + 1.5, Y, STREETS[k] + s * (WIDE[k] - 0.62)), -PI / 2, AVENUES[i + 1] - AVENUES[i] - AVE * 2 - 3.0])
+	var some := ["commuter", "shopper", "courier", "walker", "commuter", "courier", "shopper", "typist", "commuter"]
+	for q in lanes:
+		var way := Basis(Vector3.UP, q[1]) * Vector3(0, 0, -1)
+		var strip := Rect2(q[0].x, q[0].z, 0, 0).expand(Vector2(q[0].x + way.x * q[2], q[0].z + way.z * q[2])).grow(0.05)
+		var run: float = q[2] # as far as the first thing in the way
+		for w in walls: if w.intersects(strip): run = minf(run, maxf(0.0, (w.position.x - q[0].x if way.x > 0.5 else w.position.y - q[0].z)))
+		if run < 8.0 or PARK.has_point(Vector2(q[0].x, q[0].z) + Vector2(way.x, way.z) * run * 0.5) or edge(q[0].x, q[0].z) > 197 or r.randf() > 0.72: continue
+		var who: String = some[r.randi() % some.size()]
+		var whole := run
+		if who == "walker": # the dogs need more room than one person: past tree beds and rubbish, or somebody without dogs goes
+			var wide := strip.grow(0.50)
+			for w in walls.slice(built.size()): if w.intersects(wide): run = minf(run, maxf(0.0, (w.position.x - q[0].x if way.x > 0.5 else w.position.y - q[0].z) - 1.0))
+			if run < 8.0: who = "commuter"; run = whole
+		var doing: String = {"courier": "Carry" if r.randf() < 0.5 else "Walk", "walker": "Lead", "typist": "Walk"}.get(who, "Idle")
+		a.folk.append([Transform3D(Basis(Vector3.UP, q[1]), q[0]), doing, who, r.randi(), run])
+	for i in 60: # music, with its back to a wall
+		var q: Array = lanes[r.randi() % lanes.size()]
+		if a.folk.filter(func(g): return g[2] == "busker").size() > 6: break
+		var out := Basis(Vector3.UP, q[1]) * Vector3(0, 0, -1)
+		var p: Vector3 = q[0] + out * r.randf_range(4.0, maxf(5.0, q[2] - 4.0))
+		var side := out.cross(Vector3.UP)
+		var wall := func(d: Vector3) -> bool: return built.any(func(b): return b.has_point(Vector2(p.x + d.x * 1.5, p.z + d.z * 1.5)))
+		if not wall.call(side): side = -side # towards the wall
+		if not wall.call(side) or walls.any(func(b): return b.has_point(Vector2(p.x, p.z))): continue
+		if a.houses.any(func(g): return g.doors.any(func(d): return (d as Transform3D).origin.distance_to(p) < 3.6)): continue
+		if a.folk.any(func(g): return g[2] == "busker" and (g[0] as Transform3D).origin.distance_to(p) < 60.0): continue
+		var face := atan2(side.x, side.z) # -Z looks away from the wall
+		var at := Transform3D(Basis(Vector3.UP, face), p + side * 0.1)
+		a.folk.append([at, "Strum", "busker", r.randi()])
+		for n in 1 + r.randi() % 2:
+			var s := at * Vector3(-1.1 + n * 2.0, 0, -1.7 - 0.3 * n)
+			if a.open(s.x, s.z): a.folk.append([Transform3D(Basis(Vector3.UP, face + PI + (0.4 if n == 0 else -0.4)), s), "Idle_Talking" if n else "Idle", "shopper", r.randi()])
+	for q in a.things.filter(func(g): return g[0] == "works"):
+		var t: Transform3D = q[1]
+		a.folk.append([t * Transform3D(Basis(Vector3.UP, 0.4), Vector3(0.1, 0, 2.7)), "Hold", "builder", r.randi()])
+		a.folk.append([t * Transform3D(Basis(Vector3.UP, 0.5), Vector3(0.3, 0, -2.5)), "Fixing_Kneeling", "builder", r.randi()])
+	for g in a.greens: # and the gardener
+		if g[2] < 2 or absf(g[0].y - Y) > 0.02 or r.randf() > 0.12: continue
+		var p: Vector3 = g[0] + Vector3(1.05 * signf(roundf(r.randf()) - 0.5), 0, 0.2)
+		if free.call(p): a.folk.append([Transform3D(Basis(Vector3.UP, atan2(p.x - g[0].x, p.z - g[0].z)), p), "Water", "gardener", r.randi()])
+
+# What a busy town leaves by the kerb: sacks waiting for collection, dumpsters, paper boxes, bins, roadworks. Drawn by client/grit.gd.
+static func _clutter(a: Arena, corner: Callable) -> void:
+	var r := RandomNumberGenerator.new() # its own dice, so nothing else moves
+	r.seed = a.rng.seed + 5
+	var walk: Array = [] # [place, heading, on an avenue?]
+	for x in AVENUES: for i in 60: walk.append([Vector3(x + (5.35 if i % 2 else -5.35), Y, -189 + i * 6.5), 0.0 if i % 2 else PI])
+	for k in STREETS.size(): for i in 58: walk.append([Vector3(-185 + i * 6.6, Y, STREETS[k] + (WIDE[k] - 1.65) * (1 if i % 2 else -1)), -PI / 2 if i % 2 else PI / 2])
+	for q in walk:
+		var p: Vector3 = q[0]
+		if r.randf() > 0.55 or PARK.has_point(Vector2(p.x, p.z)) or corner.call(p.x, AVENUES) < 8.0 and corner.call(p.z, STREETS) < 8.0: continue
+		if absf(p.x - broadway(p.z)) < 9.0 and p.z > -90 or not _clear(a, p, 1.0): continue
+		if absf(p.x - Rail.LINES[1].x) < 7.0 and a.legs.any(func(z): return absf(z - p.z) < 2.4) or absf(p.x - Rail.LINES[0].x) < 8.0 and Rail.STOPS.any(func(z): return absf(absf(p.z - z) - Rail.HALL - 6.8) < 6.6): continue
+		if a.folk.any(func(g): return (g[0] as Transform3D).origin.distance_squared_to(p) < 3.0): continue
+		var t := Transform3D(Basis(Vector3.UP, q[1]), p)
+		var die := r.randf()
+		if die < 0.42: thing(a, "bags", t, Vector3(0.95, 0.7, 2.1))
+		elif die < 0.54: thing(a, "skip", t, Vector3(1.15, 1.2, 2.0))
+		elif die < 0.74: thing(a, "press", t, Vector3(0.46, 1.12, 1.7))
+		else: thing(a, "basket", t, Vector3(0.6, 0.86, 0.6))
+	for i in 26: # roadworks
+		var x: float = AVENUES[r.randi() % 6]
+		var p := Vector3(x + (1.6 if r.randf() < 0.5 else -1.6), Y, r.randf_range(-180, 180))
+		if corner.call(p.z, STREETS) < 12.0 or absf(p.x - broadway(p.z)) < 9.0 or not _clear(a, p, 2.2) or PARK.has_point(Vector2(p.x, p.z)) or a.things.filter(func(q): return q[0] == "works").size() > 6: continue
+		if absf(p.x - Rail.LINES[1].x) < 7.0: continue
+		thing(a, "works", Transform3D(Basis.IDENTITY, p), Vector3(2.2, 1.05, 3.4))

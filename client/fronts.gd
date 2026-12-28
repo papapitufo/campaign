@@ -28,6 +28,8 @@ static func build(s: Scenery) -> void:
 		var trim := s.mat(st.trim[0], st.trim[1], st.trim[2])
 		var r := RandomNumberGenerator.new()
 		r.seed = n * 131 + int(h.skin)
+		var r2 := RandomNumberGenerator.new() # its own dice, so that the rest stays as it was
+		r2.seed = n * 77 + 5
 		var t: Transform3D = h.t
 		var plan: String = h.get("plan", "")
 		var storey := Buildings.H if plan != "garage" else Places.DECK_H
@@ -52,12 +54,12 @@ static func build(s: Scenery) -> void:
 			for q in mine:
 				if q[4] > 0.0 and (plan != "garage"): _surround(s, st, trim, f, q, r, n)
 			_corners(s, st, trim, f, wide, tall, mine, storey, plan)
+			if plan != "garage": Grit.wall(s, f, wide, tall, mine, side, plan, r2)
 			var from := 1
 			for k in range(from, int(roundf(tall / storey))): if st.band > 0 and (plan not in Venues.GRAND or k > 1): s.slab(trim, f * Vector3(0, k * storey - 0.03, 0.05), Vector3(wide + 0.12, st.band, 0.17), f.basis)
 			if st.band > 0.2: for k in range(from, int(roundf(tall / storey))): if plan not in Venues.GRAND: s.slab(trim, f * Vector3(0, k * storey - 0.03 + st.band / 2, 0.08), Vector3(wide + 0.2, 0.06, 0.26), f.basis)
 			if roof: _crown(s, st, trim, f, wide, tall, r, show)
 			if show and plan == "": _shop(s, h, f, wide, mine, r, n)
-		if plan == "": _side_ad(s, h, r, n)
 
 static func _note(holes: Array, o: Transform3D, w: float, tall: float) -> void: # which side it faces, in the building's own frame
 	var z := o.basis.z.normalized()
@@ -230,8 +232,3 @@ static func _shop(s: Scenery, h: Dictionary, f: Transform3D, wide: float, mine: 
 	for e in [0.0, PI]: s._sign(hang * Transform3D(Basis(Vector3.UP, e), Vector3.ZERO) * Transform3D(Basis.IDENTITY, Vector3(0, 0, 0.034)), String(h.life[0]).to_upper(), gold * 0.62, 0.0030, false, 45.0)
 
 # An old advertisement fading on a bare side wall
-static func _side_ad(s: Scenery, h: Dictionary, r: RandomNumberGenerator, n: int) -> void:
-	if h.floors < 3 or n % 3 != 0 or not h.skin in [31, 32, 34]: return
-	var f: Transform3D = h.t * Transform3D(Basis(Vector3.UP, -PI / 2), Vector3(-h.w / 2 - 0.012, 0, 0))
-	var words: Array = ["TOCK'S\nTONIC", "BOLT\nBRAND\nOIL", "GEAR & CO\nEST 1911", "HOTEL ZERO\nROOMS"][n % 4].split("\n")
-	for i in words.size(): s._sign(f * Transform3D(Basis.IDENTITY, Vector3(0, h.floors * Buildings.H - 0.7 - i * 0.95, 0.02)), words[i], Color(0.34, 0.32, 0.27), 0.013, false, 90.0)

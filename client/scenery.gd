@@ -58,7 +58,14 @@ func build(a: Arena, quality: int) -> void:
 	_flush()
 	_dry()
 	if town: _cast()
+	for n in car_views + [doors, trains, front, sea]: if n: loose(n)
+	for t in idle.values(): for f in t: loose(f)
 	if not town: _kelp([900, 1700, 3600][quality])
+
+# Things that move are lit by the light the street throws back, but are not part of what throws it
+static func loose(n: Node) -> void:
+	if n is GeometryInstance3D: n.gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC
+	for c: GeometryInstance3D in n.find_children("*", "GeometryInstance3D", true, false): c.gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC
 
 func _light(q: int) -> void:
 	var az := 0.5
@@ -149,7 +156,8 @@ func _land() -> void:
 	ground.set_shader_parameter("roads", arena.roads.map(func(q): return Vector4(q[0].x, q[0].y, q[1].x, q[1].y)))
 	var mi := MeshInstance3D.new()
 	mi.mesh = st.commit()
-	mi.material_override = CityLook.ground() if town else ground
+	land = CityLook.ground() if town else ground
+	mi.material_override = land
 	add_child(mi)
 	var pm := PlaneMesh.new()
 	pm.size = Vector2(1600, 1600)
@@ -166,6 +174,19 @@ func _land() -> void:
 	sea.material_override = sm
 	sea.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(sea)
+
+var land: ShaderMaterial # what the ground is drawn with
+# What a slab broken out of the floor here looks like on top, and what is underneath
+func surface(at: Vector3) -> Material:
+	if absf(arena.height(at.x, at.z) - at.y) < 0.25: return land
+	for t in arena.towers: if absf(t[0].y + t[1].y - at.y) < 0.6 and absf(at.x - t[0].x) <= t[1].x / 2 and absf(at.z - t[0].z) <= t[1].z / 2: return CityLook.facade(t[2])
+	return Kit.shell(Color(0.46, 0.45, 0.43) if town else Color(0.27, 0.26, 0.25), 0.9, 0.0)
+
+func soil(at: Vector3) -> Color:
+	if absf(arena.height(at.x, at.z) - at.y) >= 0.25: return Color(0.70, 0.78, 0.96)
+	var lawn := town and (City.PARK.has_point(Vector2(at.x, at.z)) or at.x > -2 and at.x < 23 and at.z > 82 and at.z < 104)
+	if lawn: return Color(0.50, 0.40, 0.30)
+	return Color(0.68, 0.72, 0.98) if town else Color(0.50, 0.46, 0.41)
 
 func _front() -> void:
 	var st := SurfaceTool.new()
@@ -289,8 +310,8 @@ var trains: RailLook
 var folk := {} # townsfolk now about: number -> Folk
 
 # Who can be about at once. Robots shop, travel and sit in offices; people do the work.
-const CAST := {"shopper": 7, "office": 2, "commuter": 7}
-const CREW := {"clerk": 4, "cook": 3, "waiter": 4, "porter": 3, "cleaner": 7, "typist": 3}
+const CAST := {"shopper": 8, "office": 2, "commuter": 8}
+const CREW := {"clerk": 4, "cook": 3, "waiter": 4, "porter": 3, "cleaner": 7, "typist": 3, "busker": 1, "walker": 2, "courier": 2, "builder": 2, "gardener": 1}
 var idle := {} # trade -> townsfolk without a place right now
 var folk_turn := 0
 func _place_of(p: Array) -> Vector3: return (p[0] as Transform3D).origin if p.size() < 5 or p[4] is not int else trains.cars[p[4]].position + (p[0] as Transform3D).origin
@@ -314,8 +335,7 @@ func show_folk(dt: float, eye: Vector3) -> void: # a small cast, made while load
 		var aboard: bool = p.size() > 4 and p[4] is int
 		var home: Node = trains.cars[p[4]] if aboard else self
 		if f.get_parent() != home: f.reparent(home, false)
-		if f is Person: f.enter(p[0], p[1], p[4] if p.size() > 4 and not aboard else 0.0)
-		else: f.enter(p[0], p[1])
+		f.enter(p[0], p[1], p[4] if p.size() > 4 and not aboard else 0.0)
 		folk[folk_turn] = f
 
 # Everybody of a trade is busy: whoever is furthest off, and out of sight, comes over to a place much nearer by

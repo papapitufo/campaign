@@ -11,6 +11,7 @@ uniform float avenues[6]; uniform float streets[8]; uniform float wide[8]; unifo
 uniform vec4 park; uniform vec2 lake; uniform vec2 rink;
 varying vec3 wp;
 void vertex() { wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
+float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float line(float x, float at, float w, float a) { return 1.0 - smoothstep(w, w + a, abs(x - at)); }
 void fragment() {
 	vec2 p = wp.xz; vec2 fw = max(fwidth(p), vec2(0.002)); float aa = max(fw.x, fw.y);
@@ -28,13 +29,44 @@ void fragment() {
 	if (ring < 3.4) road = ring - 3.4;
 	float is_road = smoothstep(-aa, aa, road) * land;
 	// --- surfaces
-	vec3 asphalt = texture(road_a, p / 3.5).rgb * mix(0.75, 1.10, big) * 1.35; asphalt = mix(vec3(dot(asphalt, vec3(0.33))), asphalt, 0.35);
+	vec3 asphalt = texture(road_a, p / 3.5).rgb * mix(0.75, 1.10, big) * 1.16; asphalt = mix(vec3(dot(asphalt, vec3(0.33))), asphalt, 0.35);
 	vec3 slab = texture(pave_a, p / 3.0).rgb; float g = dot(slab, vec3(0.34)); vec3 pave = mix(vec3(0.17, 0.165, 0.16), vec3(0.40, 0.385, 0.36), clamp(g * 5.0 - 0.15, 0.0, 1.0)) * mix(0.80, 1.05, mid) * mix(0.9, 1.08, big); vec2 pj = abs(fract(p / 1.5) - 0.5); pave *= 1.0 - 0.45 * smoothstep(0.488 - aa * 0.4, 0.496, max(pj.x, pj.y)) * (1.0 - smoothstep(0.05, 0.25, aa)); pave *= mix(0.92, 1.06, fract(sin(dot(floor(p / 1.5), vec2(12.9, 78.2))) * 437.5));
 	vec3 c = mix(pave, asphalt, is_road); vec3 nm = mix(texture(pave_n, p / 3.0).rgb, texture(road_n, p / 3.5).rgb, is_road); float rough = mix(0.72, 0.86, is_road);
 	float kerb = smoothstep(-0.34, -0.30, road) * (1.0 - smoothstep(-0.02, 0.02, road)) * land;
 	c = mix(c, vec3(0.42, 0.41, 0.39), kerb); c *= 1.0 - 0.45 * smoothstep(0.35, 0.0, road) * step(0.0, road) * land;
+	// --- years of use
+	float tiny = 1.0 - smoothstep(0.02, 0.10, aa); float n1 = texture(noise_tex, p / 17.0 + 0.61).r; float n2 = texture(noise_tex, p / 5.3 + 0.17).r;
+	float on_road = is_road * smoothstep(0.0, 0.05, road); float wet = 0.0;
+	{ // squares dug up and filled in again, each a little different, with a tarred seam
+		vec2 k = p / vec2(6.7, 9.1); vec2 id = floor(k); float who = hash(id); vec2 half_ = vec2(0.10 + 0.22 * hash(id + 3.0), 0.08 + 0.24 * hash(id + 7.0));
+		vec2 d = abs(fract(k) - 0.5 - (vec2(hash(id + 11.0), hash(id + 13.0)) - 0.5) * 0.3) - half_; float edge = max(d.x * 6.7, d.y * 9.1) + (n2 - 0.5) * 0.05;
+		float in_ = step(who, 0.42) * smoothstep(aa, -aa, edge) * on_road; c = mix(c, c * (who < 0.24 ? 0.62 : 1.30) + (who < 0.24 ? 0.0 : 0.012), in_);
+		c *= 1.0 - 0.6 * step(who, 0.42) * smoothstep(0.05 + aa, 0.02, abs(edge)) * on_road;
+	}
+	float seam1 = 1.0 - smoothstep(0.004, 0.007 + aa * 0.05, abs(n1 - 0.52)); float crack = (1.0 - smoothstep(0.004, 0.009 + aa * 0.12, abs(n2 - 0.47))) * smoothstep(0.45, 0.62, mid);
+	c = mix(c, vec3(0.020, 0.020, 0.022), seam1 * on_road * 0.85); c *= 1.0 - 0.75 * crack * tiny * mix(0.75, 1.0, is_road); rough = mix(rough, 0.62, seam1 * on_road);
+	{ // oil where cars wait, wheel tracks where they run
+		float trail_ = max(1.0 - smoothstep(0.2, 0.9, abs(abs(ax) - 3.1)), 0.0) * step(0.0, ra) + max(1.0 - smoothstep(0.2, 0.9, abs(abs(sz) - curb * 0.55)), 0.0) * step(0.0, rs) * step(ra, 0.0);
+		c *= 1.0 - 0.62 * on_road * trail_ * smoothstep(0.54, 0.68, n2 * 0.55 + texture(noise_tex, p / 2.3).r * 0.5);
+		c *= 1.0 - 0.16 * on_road * smoothstep(0.45, 0.15, abs(abs(abs(ax) - 1.7) - 0.75)) * step(0.0, ra);
+	}
+	{ // iron covers in the road
+		vec2 k = p / vec2(11.0, 17.0); vec2 id = floor(k); vec2 o = (fract(k) - 0.5 - (vec2(hash(id + 21.0), hash(id + 23.0)) - 0.5) * 0.6) * vec2(11.0, 17.0); float far_ = length(o);
+		float lid = smoothstep(0.42 + aa, 0.42, far_) * step(hash(id + 25.0), 0.6) * on_road; float knobs = step(0.0, sin(o.x * 42.0) * sin(o.y * 42.0)) * tiny;
+		c = mix(c, vec3(0.055, 0.052, 0.050) * mix(0.75, 1.35, knobs) * mix(0.35, 1.0, smoothstep(0.42, 0.37, far_)), lid); rough = mix(rough, 0.42, lid);
+	}
+	{ // pavement: gum, spills, a cracked slab, moss in the joints, dirt along the house fronts
+		float walk = 1.0 - is_road; vec2 k = p / 0.55; vec2 id = floor(k); float gum = step(hash(id), 0.17) * smoothstep(0.055 + aa, 0.03, length((fract(k) - 0.5 - (vec2(hash(id + 1.0), hash(id + 2.0)) - 0.5) * 0.7) * 0.55)) * tiny;
+		c *= 1.0 - walk * 0.55 * gum; c *= 1.0 - walk * 0.42 * smoothstep(0.50, 0.66, mid * 0.5 + n2 * 0.5);
+		float moss = smoothstep(0.470, 0.492, max(pj.x, pj.y)) * smoothstep(0.48, 0.60, n1); c = mix(c, vec3(0.07, 0.085, 0.035), walk * moss * 0.45 * tiny);
+		float house = smoothstep(-1.55, -2.35, road); c *= 1.0 - walk * house * mix(0.15, 0.50, n2);
+	}
+	{ // the gutter: grit, wet in places
+		float gut = smoothstep(0.75, 0.0, road) * on_road; c = mix(c, vec3(0.115, 0.100, 0.082) * mix(0.6, 1.3, n2), gut * smoothstep(0.35, 0.6, n1) * 0.8);
+		float pool = smoothstep(0.60, 0.66, big * 0.45 + n1 * 0.40 + 0.22 * smoothstep(0.9, 0.0, road)) * on_road; wet = pool; c *= 1.0 - 0.62 * smoothstep(0.52, 0.64, big * 0.45 + n1 * 0.40 + 0.22 * smoothstep(0.9, 0.0, road)) * on_road;
+	}
 	// --- paint
-	float worn = smoothstep(0.30, 0.52, mid * 0.6 + texture(noise_tex, p / 3.0).r * 0.5);
+	float worn = smoothstep(0.38, 0.56, mid * 0.6 + texture(noise_tex, p / 3.0).r * 0.5) * (1.0 - 0.8 * crack) * (1.0 - 0.5 * seam1) * (0.82 + 0.18 * texture(noise_tex, p / 0.9).r);
 	float cross_s = step(0.0, rs) * step(0.0, lane + 2.6 - abs(ax)) * step(lane + 0.2, abs(ax)); // over the side street
 	float cross_a = step(0.0, ra) * step(0.0, curb + 2.6 - abs(sz)) * step(curb + 0.2, abs(sz)); // over the avenue
 	float zebra = max(cross_s * smoothstep(0.24, 0.28, abs(fract(sz / 1.1) - 0.5)), cross_a * smoothstep(0.24, 0.28, abs(fract(ax / 1.1) - 0.5)));
@@ -65,5 +97,6 @@ void fragment() {
 	c = mix(c, vec3(0.60, 0.70, 0.75), ice); rough = mix(rough, 0.08, ice);
 	c = mix(c, vec3(0.36, 0.34, 0.30) * mix(0.7, 1.1, mid), 1.0 - land);
 	float seam = smoothstep(196.2, 197.2, shore) * (1.0 - smoothstep(198.0, 198.4, shore)); c = mix(c, vec3(0.62, 0.61, 0.58), seam);
-	ALBEDO = c; ROUGHNESS = rough; SPECULAR = 0.45; NORMAL_MAP = nm; NORMAL_MAP_DEPTH = 0.8 * (1.0 - ice);
+	wet *= (1.0 - is_park) * land; rough = mix(rough, 0.03, wet);
+	ALBEDO = c; ROUGHNESS = rough; SPECULAR = 0.45; NORMAL_MAP = nm; NORMAL_MAP_DEPTH = 0.8 * (1.0 - ice) * (1.0 - wet);
 }

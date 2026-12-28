@@ -3,7 +3,7 @@ extends RefCounted
 # The Front: a wall that closes in on a random place. A pure function of match seed and time,
 # so the server and every client always agree without sending anything.
 # [seconds it holds, seconds it closes, radius it closes to, damage per second outside]
-const STAGES := [[75.0, 40.0, 135.0, 1.5], [45.0, 32.0, 78.0, 3.0], [35.0, 26.0, 44.0, 6.0], [28.0, 20.0, 23.0, 10.0], [22.0, 18.0, 9.0, 15.0], [12.0, 22.0, 0.0, 25.0]]
+const STAGES := [[120.0, 60.0, 145.0, 1.2], [75.0, 48.0, 92.0, 2.5], [58.0, 40.0, 56.0, 4.5], [48.0, 32.0, 31.0, 8.0], [35.0, 26.0, 14.0, 13.0], [26.0, 32.0, 0.0, 22.0]] # ten minutes at most
 var rings: Array[Vector3] = [Vector3(0, 0, 262)] # x, z, radius
 
 func _init(sd: int, arena: Arena) -> void:

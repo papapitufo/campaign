@@ -121,6 +121,9 @@ static func load_all() -> void:
 	bank["motor"] = make(1.0, func(t): # electric whine over a low hum; every tone fits the loop a whole number of times
 		mt[0] = lerpf(mt[0], randf_range(-1, 1), 0.12)
 		return (sin(TAU * 58 * t) * 0.5 + sin(TAU * 116 * t + sin(TAU * 29 * t)) * 0.3 + sin(TAU * 348 * t) * 0.10 + sin(TAU * 522 * t) * 0.05 + mt[0] * 0.35) * 0.5, true)
+	bank["bell"] = make(1.9, func(t): # a doorbell for the whole town
+		var u: float = t - 0.55
+		return (sin(TAU * 659.3 * t) + 0.35 * sin(TAU * 1977.0 * t) * exp(-t * 6.0)) * exp(-t * 2.6) * 0.34 * minf(t * 200.0, 1.0) + ((sin(TAU * 523.3 * u) + 0.35 * sin(TAU * 1569.0 * u) * exp(-u * 6.0)) * exp(-u * 2.4) * 0.38 * minf(u * 200.0, 1.0) if u > 0.0 else 0.0))
 	bank["horn"] = make(2.4, func(t): return (sin(TAU * 98 * t) + 0.5 * sin(TAU * 147 * t) + 0.3 * sin(TAU * 196.5 * t)) * minf(t * 4, 1) * clampf((2.4 - t) * 1.5, 0, 1) * 0.3)
 	var f := [0.0, 0.0]
 	bank["front"] = make(4.0, func(t): # static and a low electrical hum

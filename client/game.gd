@@ -7,6 +7,10 @@ var controls := Controls.new()
 var hud := Hud.new()
 var cam := Camera3D.new()
 var arena: Arena
+var parcels: Parcels
+var mail: ParcelLook
+var told := {} # deliveries already announced
+var record := Record.new()
 var zone: Zone
 var scenery: Scenery
 var pawn: Pawn
@@ -139,15 +143,23 @@ func on_event(kind: String, d: Array) -> void:
 			play("hurt")
 			controls.rumble(0.5, 0.7, 0.18)
 		"kill":
-			var gun: String = (Rules.BOMBS[d[2] - 100].name if d[2] < 104 else {110: "Run over", 111: "Burning car", 112: "Train"}.get(d[2], "")) if d[2] >= 100 else (Rules.GUNS[d[2]].name if d[2] >= 0 else "")
-			hud.feed.append(["%s  >  %s   (%s)" % [names.get(d[0], "?"), names.get(d[1], "?"), gun] if d[0] != 0 else ("The train did not stop for %s" if d[2] == 112 else "The Front took %s") % names.get(d[1], "?"), 6.0])
+			var gun: String = (Rules.BOMBS[d[2] - 100].name if d[2] < 104 else {110: "Run over", 111: "Burning car", 112: "Train", 113: "Delivery"}.get(d[2], "")) if d[2] >= 100 else (Rules.GUNS[d[2]].name if d[2] >= 0 else "")
+			hud.feed.append(["%s  >  %s   (%s)" % [names.get(d[0], "?"), names.get(d[1], "?"), gun] if d[0] != 0 else {112: "The train did not stop for %s", 113: "%s signed for a delivery with their head"}.get(d[2], "The Front took %s") % names.get(d[1], "?"), 6.0, Color(1.0, 0.72, 0.28) if mine in [d[0], d[1]] else Color(0.98, 0.94, 0.85)])
 			if d[1] == mine:
 				hud.say("You placed #%d" % d[4], 5)
 				watch = d[0]
 			elif d[0] == mine: hud.say("%s is out" % names.get(d[1], "?"), 1.6)
 			if others.has(d[1]): others[d[1]].dead = true
 			if watch == d[1]: watch = d[0]
-		"report": hud.report = d
+		"report":
+			hud.report = d
+			if not auto: hud.earned = record.add(d) # a practice robot's matches do not count
+			hud.record = record
+		"gold":
+			if d[0] == mine:
+				hud.say("GOLDEN PLATING", 3)
+				if not auto: hud.earned = record.gilded()
+			elif names.has(d[0]): hud.feed.append(["%s took the golden plating" % names[d[0]], 7.0, Color(1.0, 0.72, 0.28)])
 		"can":
 			if d[0] != mine: _can(d[1], d[2], d[3])
 			sound_at("throw", d[2], 6, 40)
@@ -175,7 +187,7 @@ func on_event(kind: String, d: Array) -> void:
 func _begin(d: Array) -> void:
 	var t_start := Time.get_ticks_msec()
 	stats.matches += 1
-	for n in [arena, scenery, pawn, av]:
+	for n in [arena, scenery, pawn, av, mail]:
 		if n: n.queue_free()
 	for o in others.values(): o.av.queue_free()
 	for l in loot.values(): l.node.queue_free()
@@ -191,6 +203,7 @@ func _begin(d: Array) -> void:
 	for c in cans: c[0].queue_free()
 	cans.clear()
 	hud.report = []
+	hud.earned = []
 	scoped = false
 	own = {}
 	snap = PackedFloat32Array()
@@ -209,6 +222,12 @@ func _begin(d: Array) -> void:
 	motors.clear()
 	drivers.clear()
 	zone = Zone.new(d[0], arena)
+	parcels = Parcels.new(d[0], arena, zone)
+	told.clear()
+	mail = ParcelLook.new()
+	add_child(mail)
+	mail.setup(parcels)
+	mail.landed.connect(_mail_landed)
 	scenery = Scenery.new()
 	add_child(scenery)
 	scenery.build(arena, quality)
@@ -231,6 +250,7 @@ func _begin(d: Array) -> void:
 		add_child(a)
 		a.setup(w[2], w[0], w[3])
 		a.visible = false
+		Scenery.loose(a)
 		a.stepped.connect(_step.bind(a, w[0] == mine))
 		a.landed.connect(_landed.bind(a, w[0] == mine))
 		a.leapt.connect(_effort.bind(0.45, a, w[0] == mine))
@@ -257,7 +277,7 @@ func _add_loot(k: int, type: int, at: Vector3) -> void:
 		m.position.y = 0.45
 		n.add_child(m)
 	else:
-		glow = {Rules.AMMO: Color(0.9, 0.35, 0.15), Rules.BALM: Color(0.3, 0.9, 0.4), Rules.PLATE: Color(0.3, 0.75, 1.0), Rules.KIT: Color(0.3, 1.0, 0.45), Rules.CORE: Color(1.0, 0.75, 0.2), Rules.FRAGS: Color(1.0, 0.2, 0.1), Rules.SMOKES: Color(0.8, 0.8, 0.85), Rules.SKIPS: Color(1.0, 0.45, 0.1), Rules.KETTLES: Color(1.0, 0.12, 0.05)}.get(type, Color(0.85, 0.5, 1.0))
+		glow = {Rules.AMMO: Color(0.9, 0.35, 0.15), Rules.BALM: Color(0.3, 0.9, 0.4), Rules.PLATE: Color(0.3, 0.75, 1.0), Rules.KIT: Color(0.3, 1.0, 0.45), Rules.CORE: Color(1.0, 0.75, 0.2), Rules.GOLD: Color(1.0, 0.70, 0.16), Rules.FRAGS: Color(1.0, 0.2, 0.1), Rules.SMOKES: Color(0.8, 0.8, 0.85), Rules.SKIPS: Color(1.0, 0.45, 0.1), Rules.KETTLES: Color(1.0, 0.12, 0.05)}.get(type, Color(0.85, 0.5, 1.0))
 		n.add_child(Loot.model(type))
 	var disc := MeshInstance3D.new()
 	var t := TorusMesh.new()
@@ -270,10 +290,11 @@ func _add_loot(k: int, type: int, at: Vector3) -> void:
 	disc.material_override = gm
 	disc.position.y = 0.05
 	n.add_child(disc)
-	if type in [Rules.BALM, Rules.KIT, Rules.CORE]: n.add_child(Loot.beam(glow, type == Rules.CORE)) # seen from across the street
+	if type in [Rules.BALM, Rules.KIT, Rules.CORE, Rules.GOLD]: n.add_child(Loot.beam(glow, type == Rules.CORE)) # seen from across the street
 	for mi: GeometryInstance3D in n.find_children("*", "GeometryInstance3D", true, false):
 		if mi.visibility_range_end == 0: mi.visibility_range_end = 70
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	Scenery.loose(n)
 	add_child(n)
 	n.position = at
 	loot[k] = {"type": type, "node": n}
@@ -587,6 +608,13 @@ func _can(kind: int, from: Vector3, vel: Vector3) -> void:
 	m.position = from
 	cans.append([m, vel, Rules.BOMBS[kind].fuse, kind])
 
+func _mail_landed(at: Vector3) -> void:
+	sound_at("stomp", at, 34, 260, 2.0)
+	sound_at("crash", at, 20, 160, -4.0)
+	shots.crater(at + Vector3(0, 0.05, 0), 3.2)
+	shake = maxf(shake, clampf(1.0 - cam.global_position.distance_to(at) / 40.0, 0, 1) * 0.7)
+	scenery.noise_at(at, 25.0)
+
 func _landed(force: float, a: Avatar, own_feet: bool) -> void:
 	var far := cam.global_position.distance_to(a.global_position)
 	if not a.visible or far > 90.0: return
@@ -745,6 +773,7 @@ func _unhandled_input(e: InputEvent) -> void:
 
 func _process(dt: float) -> void:
 	if warming > 0:
+		shots.rehearse(warming > 1)
 		warmed += 1
 		warming = warming - 1 if dt < 0.07 or warmed > 240 else 25 # and they have to come at a steady pace, or it has waited long enough
 		if warming == 0:
@@ -761,6 +790,12 @@ func _process(dt: float) -> void:
 		play("horn")
 		hud.say("The Front is advancing", 3)
 	last_closing = closing
+	mail.show_state(now, dt)
+	for q in parcels.list:
+		if now >= q.called and now < q.lands and not told.has(q.called):
+			told[q.called] = true
+			play("bell")
+			hud.say("SPECIAL DELIVERY", 4)
 	burn = zone.outside(cam.global_position, now) if now > 0 else -1.0
 	hiss.volume_db = lerpf(-46.0, -9.0, clampf(1.0 + burn / 25.0, 0, 1))
 	_others(dt)
@@ -781,6 +816,7 @@ func _process(dt: float) -> void:
 		_seat(av, pawn.car, pawn.car_yaw)
 		av.rotation.z = -bank * 0.45 if pawn.gliding else 0.0
 		av.aiming = pawn.aiming
+		av.gild(own.get("armor", 0.0) > 100.0)
 		av.heft = pawn.heft
 		av.doing = 3 if pawn.car >= 0 else (1 if pawn.climb_left > 0 else (2 if pawn.on_ladder else 0))
 		av.haul = clampf(1.0 - (pawn.climb_left - Engine.get_physics_interpolation_fraction() * Rules.DT) / pawn.climb_time, 0, 1)
@@ -825,6 +861,7 @@ func _others(dt: float) -> void:
 		o.car_yaw = lerp_angle(p[7], q[7], f)
 		if o.car >= 0: _seat(a, o.car, o.car_yaw)
 		a.aiming = q[4] & 8 != 0
+		a.gild(q[4] & 65536 != 0)
 		a.heft = (q[4] >> 7) & 3
 		a.doing = 3 if o.car >= 0 else (1 if q[4] & 32 else (2 if q[4] & 64 else 0))
 		var through := lerpf((p[4] >> 9) & 15, (q[4] >> 9) & 15, f) / 15.0

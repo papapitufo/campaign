@@ -2,14 +2,15 @@ class_name Cars
 extends RefCounted
 # Every car on the map: its solid body, and how it drives. A driven car is simply the shape its driver's Pawn takes,
 # so it is predicted and corrected exactly like running. Cars face -Z.
-enum { SEDAN, BUS, SUV, COUPE, VAN }
+enum { SEDAN, BUS, SUV, COUPE, VAN, TRUCK }
 # half width, half length, roof height, bonnet height, top speed m/s, pull m/s2, health, metres between axles, where the driver sits
 const KINDS := [
 	{"name": "sedan", "w": 0.93, "l": 2.36, "roof": 1.46, "waist": 0.92, "top": 21.0, "pull": 7.5, "hp": 420.0, "base": 2.80, "seat": Vector3(-0.38, 0.02, -0.05)},
 	{"name": "bus", "w": 1.24, "l": 4.85, "roof": 2.95, "waist": 1.30, "top": 14.0, "pull": 3.6, "hp": 1100.0, "base": 6.0, "seat": Vector3(-0.38, 0.42, -3.70)},
 	{"name": "SUV", "w": 0.98, "l": 2.38, "roof": 1.74, "waist": 1.08, "top": 20.0, "pull": 6.8, "hp": 560.0, "base": 2.85, "seat": Vector3(-0.38, 0.17, -0.07)},
 	{"name": "coupe", "w": 0.94, "l": 2.22, "roof": 1.28, "waist": 0.86, "top": 26.0, "pull": 10.5, "hp": 340.0, "base": 2.60, "seat": Vector3(-0.38, -0.10, 0.13)},
-	{"name": "van", "w": 1.00, "l": 2.62, "roof": 2.05, "waist": 1.10, "top": 18.0, "pull": 5.6, "hp": 640.0, "base": 3.20, "seat": Vector3(-0.38, 0.22, -0.84)}]
+	{"name": "van", "w": 1.00, "l": 2.62, "roof": 2.05, "waist": 1.10, "top": 18.0, "pull": 5.6, "hp": 640.0, "base": 3.20, "seat": Vector3(-0.38, 0.22, -0.84)},
+	{"name": "truck", "w": 1.07, "l": 2.95, "roof": 3.05, "waist": 1.12, "top": 15.0, "pull": 4.4, "hp": 820.0, "base": 3.74, "seat": Vector3(-0.38, 0.32, -1.32)}]
 const CLEAR := 0.42 # the body starts this far above the road, so kerbs and bumps pass underneath
 const DOOR := 1.35 # how close to the bodywork the driver has to stand
 const PARKED := 1 # collision layer that stops everything
@@ -23,7 +24,7 @@ func add(host: Node3D, t: Transform3D, kind: int, tint: int) -> void:
 	body.collision_mask = 0
 	var c := {"id": list.size(), "kind": kind, "t": t, "hp": k.hp, "driver": 0, "body": body, "tint": tint, "speed": 0.0, "moved": false}
 	c.low = _part(body, Vector3(k.w * 2, k.waist - 0.24, k.l * 2), Vector3(0, (k.waist + 0.24) / 2, 0))
-	c.high = _part(body, Vector3(k.w * 1.72, k.roof - k.waist, k.l * [1.0, 2.0, 1.45, 0.85, 1.55][kind]), Vector3(0, (k.waist + k.roof) / 2, [0.25, 0.0, 0.45, 0.2, 0.55][kind]))
+	c.high = _part(body, Vector3(k.w * 1.72, k.roof - k.waist, k.l * [1.0, 2.0, 1.45, 0.85, 1.55, 1.75][kind]), Vector3(0, (k.waist + k.roof) / 2, [0.25, 0.0, 0.45, 0.2, 0.55, 0.38][kind]))
 	body.set_meta("car", list.size())
 	host.add_child(body)
 	list.append(c)

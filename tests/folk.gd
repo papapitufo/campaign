@@ -7,10 +7,12 @@ func _ready() -> void:
 	var w := WorldEnvironment.new(); w.environment = e; add_child(w)
 	var sun := DirectionalLight3D.new(); sun.rotation_degrees = Vector3(-42, 150, 0); sun.light_energy = 2.4; sun.shadow_enabled = true; add_child(sun)
 	var g := Kit.node(self, PlaneMesh.new()); g.scale = Vector3(30, 1, 30); g.material_override = Kit.shell(Color(0.34, 0.34, 0.35), 0.8, 0.0)
-	var list := [["clerk", "Idle", 3], ["clerk", "Idle_Talking", 10], ["cook", "Interact", 5], ["waiter", "Idle_Talking", 7], ["porter", "Idle", 9], ["office", "Sitting_Idle", 1], ["office", "Idle_Talking", 14], ["shopper", "Idle_Talking", 4], ["shopper", "Idle", 8], ["shopper", "Idle_Talking", 21], ["shopper", "Idle", 18], ["shopper", "Idle", 33]]
+	var list := []
+	for k in 12: list.append([["shopper", "commuter"][k % 2], ["Idle_Talking", "Idle"][k / 2 % 2], 10 + k * 7])
 	for i in list.size():
 		var f := Folk.new(); add_child(f); f.setup(list[i][0], list[i][2]); f.enter(Transform3D(Basis(Vector3.UP, 0.25), Vector3((i % 6 - 2.5) * 1.15, 0, (i / 6) * 1.9)), list[i][1])
 		for s in 40: f.av.show_state(Vector3.ZERO, 0, 0, true, false, false, -1, true, 0, 1 / 30.0)
+		f._hang()
 		if o.ply: _ply(f, "%s/folk_%02d.ply" % [o.ply, i])
 	var vp := SubViewport.new(); vp.size = Vector2i(1920, 1000); vp.world_3d = get_world_3d(); vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS; vp.msaa_3d = Viewport.MSAA_4X; add_child(vp)
 	var cam := Camera3D.new(); vp.add_child(cam); cam.make_current(); cam.fov = 50

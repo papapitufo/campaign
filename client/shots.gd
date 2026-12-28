@@ -8,10 +8,10 @@ var rounds: Array = [] # [position, velocity, metres flown, shooter, pellet?, al
 var bits := {} # batch name -> live particles [position, velocity, age, life, size, growth, colour, gravity, basis, floor]
 var wisp := 0.0
 var pools := {} # batch name -> MultiMesh
-const CAP := {"streak": 520, "smoke": 420, "flash": 60, "brass": 60, "mark": 90}
+const CAP := {"streak": 520, "smoke": 420, "flash": 60, "brass": 60, "mark": 90, "clod": 160}
 
 func _ready() -> void:
-	if crack.is_empty(): crack = _cracks() # now, not at the first landing
+	Crater.prepare() # now, not at the first landing
 	var streak := BoxMesh.new()
 	streak.size = Vector3.ONE
 	var hot := StandardMaterial3D.new()
@@ -29,6 +29,16 @@ func _ready() -> void:
 	bm.metallic = 0.9
 	bm.roughness = 0.3
 	_pool("brass", brass, bm)
+	var clod := SphereMesh.new() # few enough sides to look broken
+	clod.radius = 1.0
+	clod.height = 1.5
+	clod.radial_segments = 5
+	clod.rings = 2
+	var cm := StandardMaterial3D.new()
+	cm.vertex_color_use_as_albedo = true
+	cm.vertex_color_is_srgb = true
+	cm.roughness = 0.95
+	_pool("clod", clod, cm)
 	var mark := ShaderMaterial.new()
 	mark.shader = load("res://world/shaders/bullet_mark.gdshader")
 	_pool("mark", QuadMesh.new(), mark)
@@ -116,101 +126,60 @@ func explode(at: Vector3, big := 1.0) -> void:
 func puff(at: Vector3, hard: float) -> void:
 	for k in int(2 + 3 * hard): _bit("smoke", at + _rand() * Vector3(0.10, 0.02, 0.10) + Vector3.UP * 0.04, _rand() * Vector3(0.7, 0.2, 0.7) + Vector3.UP * 0.25, randf_range(0.35, 0.7), 0.16, randf_range(0.5, 0.9), Color(0.46, 0.43, 0.39, 0.10 + 0.13 * hard))
 
-# Where something heavy came down: broken ground, chunks thrown up round it, a ring of dust
-var holes: Array[Node3D] = []
-static var crack: Array = [] # colour and relief
-# drop: how many metres it fell. Under a storey only dust; then cracks, then a hole that grows with the height.
+# Where something heavy came down: broken ground, lumps thrown up round it, a ring of dust
+var scenery: Scenery
+var holes: Array[Crater] = [] # they stay for the match, up to a point
+# One of everything in front of the camera while the match is being prepared, so that the first landing does not stall
+var trial: Crater
+func rehearse(on: bool) -> void:
+	if not on:
+		if trial: trial.queue_free()
+		trial = null
+		return
+	var cam := get_viewport().get_camera_3d()
+	if trial or cam == null: return
+	scenery = game.scenery
+	trial = Crater.new()
+	add_child(trial)
+	trial.setup(Vector3(0, -50, 0), 0.3, null, scenery.land, Color.GRAY)
+	trial.global_position = cam.global_position - cam.global_basis.z * 9.0
+	_bit("clod", trial.global_position, Vector3.ZERO, 1.0, 0.05, 0.0, Color.GRAY)
+
+# drop: how many metres it fell. Under a storey only dust; then cracks, then a crater that grows with the height.
 func crater(at: Vector3, drop: float) -> void:
 	var hard := clampf(pow(maxf(drop - 0.6, 0.0) / 34.0, 0.62), 0, 1)
 	for k in int(8 + 34 * hard): # dust rolls outwards
 		var a := randf() * TAU
 		_bit("smoke", at + Vector3(cos(a), 0.12, sin(a)) * 0.35, Vector3(cos(a), 0.18, sin(a)) * randf_range(2.0, 3.5 + 4.5 * hard), randf_range(0.7, 1.1 + 1.2 * hard), randf_range(0.7, 1.4), randf_range(1.2, 2.2), Color(0.46, 0.43, 0.39, 0.13 + 0.12 * hard))
 	if drop < 3.6: return
+	var floor_ := get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(at + Vector3.UP * 0.3, at + Vector3.DOWN * 2.0, 1)) # the last picture before touching down is still in the air
+	if floor_.is_empty(): return
+	at = floor_.position
 	hard = clampf(pow((drop - 3.6) / 34.0, 0.7), 0.03, 1.0)
-	for k in int(26 * hard): _bit("streak", at + Vector3.UP * 0.1, (_rand() * Vector3(1, 0, 1) + Vector3.UP * randf_range(0.4, 1.2)).normalized() * randf_range(2.0, 7.0), randf_range(0.3, 0.8), 0.018, 0.0, Color(0.34, 0.32, 0.29, 1.0), GRAVITY * 1.4)
-	if crack.is_empty(): crack = _cracks()
-	var hole := Node3D.new()
-	add_child(hole)
-	hole.global_position = at
-	hole.rotation.y = randf() * TAU
-	var wide := lerpf(0.8, 6.0, hard)
-	var d := Decal.new()
-	d.texture_albedo = crack[0]
-	d.texture_normal = crack[1]
-	d.size = Vector3(wide, 0.7, wide)
-	d.albedo_mix = lerpf(0.55, 1.0, minf(hard * 3.0, 1.0))
-	d.upper_fade = 0.02
-	d.lower_fade = 0.02
-	d.normal_fade = 0.55
-	d.distance_fade_enabled = true
-	d.distance_fade_begin = 45
-	hole.add_child(d)
-	var stone := Kit.shell(Color(0.30, 0.29, 0.27), 0.95, 0.0)
-	var pieces := int(22 * hard + 1.5) if hard > 0.06 else 0
-	for k in pieces: # slabs of the surface, tipped up round the rim
-		var a := k * TAU / pieces + randf_range(-0.15, 0.15)
-		var out := wide * randf_range(0.21, 0.30)
-		var chunk := Kit.node(hole, Kit.block(Vector3(0.30, 0.09, 0.24), 0.012), Vector3(cos(a) * out, randf_range(0.0, 0.05), sin(a) * out))
-		chunk.material_override = stone
-		chunk.basis = Basis(Vector3.UP, -a + PI / 2) * Basis(Vector3.RIGHT, randf_range(0.25, 0.75)) * Basis.from_scale(Vector3.ONE * randf_range(0.4, 0.6 + 1.4 * hard))
-		chunk.visibility_range_end = 50
-	holes.append(hole)
-	if holes.size() > 14: holes.pop_front().queue_free()
-	var tw := create_tween()
-	tw.tween_interval(26.0)
-	tw.tween_property(d, "modulate:a", 0.0, 3.0)
-	tw.tween_callback(func():
-		if is_instance_valid(hole) and holes.has(hole):
-			holes.erase(hole)
-			hole.queue_free())
-
-static func _cracks() -> Array:
-	var n := 256
-	var r := RandomNumberGenerator.new()
-	r.seed = 11
-	var h := PackedFloat32Array() # depth
-	h.resize(n * n)
-	var noise := FastNoiseLite.new()
-	noise.frequency = 0.045
-	for y in n:
-		for x in n:
-			var d := Vector2(x - n / 2, y - n / 2).length() / (n / 2)
-			h[y * n + x] = -smoothstep(0.55, 0.0, d + noise.get_noise_2d(x, y) * 0.16) * 0.8 + smoothstep(0.35, 0.50, d) * smoothstep(0.72, 0.52, d) * 0.35
-	var lines := PackedFloat32Array()
-	lines.resize(n * n)
-	for k in 13: # cracks run outwards, wander and fork
-		var walkers := [[Vector2(n / 2, n / 2) + Vector2.from_angle(k * TAU / 13) * 14, k * TAU / 13 + r.randf_range(-0.2, 0.2), 2.6, r.randf_range(60, 118)]]
-		while not walkers.is_empty():
-			var w: Array = walkers.pop_back()
-			var gone := 0.0
-			while gone < w[3]:
-				w[1] += r.randf_range(-0.28, 0.28)
-				w[0] += Vector2.from_angle(w[1])
-				gone += 1.0
-				if r.randf() < 0.012: walkers.append([w[0], w[1] + r.randf_range(0.5, 0.9) * (1 if r.randf() < 0.5 else -1), w[2] * 0.6, (w[3] - gone) * 0.6])
-				var wide: float = w[2] * (1.0 - gone / w[3]) + 0.5
-				for y in range(-3, 4):
-					for x in range(-3, 4):
-						var p := Vector2i(w[0]) + Vector2i(x, y)
-						if p.x < 1 or p.y < 1 or p.x >= n - 1 or p.y >= n - 1: continue
-						lines[p.y * n + p.x] = maxf(lines[p.y * n + p.x], clampf(wide - Vector2(x, y).length() + 0.5, 0, 1))
-	var img := Image.create(n, n, false, Image.FORMAT_RGBA8)
-	var rel := Image.create(n, n, false, Image.FORMAT_RGBA8)
-	for y in n:
-		for x in n:
-			var i := y * n + x
-			var d := Vector2(x - n / 2, y - n / 2).length() / (n / 2)
-			var pit := smoothstep(0.52, 0.12, d + noise.get_noise_2d(x, y) * 0.2)
-			var tone := lerpf(0.24, 0.10, pit) * (0.8 + 0.5 * (noise.get_noise_2d(x * 3.0, y * 3.0) + 0.5))
-			var a := maxf(pit * 0.92, lines[i] * smoothstep(1.0, 0.75, d))
-			img.set_pixel(x, y, Color(lerpf(tone, 0.03, lines[i]), lerpf(tone * 0.95, 0.028, lines[i]), lerpf(tone * 0.88, 0.025, lines[i]), a))
-			var xx := mini(x + 1, n - 1)
-			var yy := mini(y + 1, n - 1)
-			var v := Vector3((h[i] - lines[i] * 0.4) - (h[y * n + xx] - lines[y * n + xx] * 0.4), (h[yy * n + x] - lines[yy * n + x] * 0.4) - (h[i] - lines[i] * 0.4), 0.06).normalized()
-			rel.set_pixel(x, y, Color(v.x * 0.5 + 0.5, v.y * 0.5 + 0.5, v.z * 0.5 + 0.5, a))
-	img.generate_mipmaps()
-	rel.generate_mipmaps()
-	return [ImageTexture.create_from_image(img), ImageTexture.create_from_image(rel)]
+	if game: scenery = game.scenery
+	var soil := scenery.soil(at) if scenery else Color(0.6, 0.58, 0.55)
+	for k in int(4 + 34 * hard): # lumps fly, bounce and roll
+		var a := randf() * TAU
+		var out := Vector3(cos(a), 0, sin(a))
+		_bit("clod", at + out * randf_range(0.3, 0.4 + 1.2 * hard) + Vector3.UP * 0.1, out * randf_range(0.8, 2.0 + 3.0 * hard) + Vector3.UP * randf_range(1.5, 2.5 + 4.0 * hard), randf_range(1.6, 2.6), randf_range(0.02, 0.04 + 0.05 * hard), 0.0, soil * 0.45, GRAVITY * 1.3, Basis.from_euler(_rand() * 3), at.y)
+	var c := Crater.new()
+	var wide := lerpf(0.55, 2.9, hard)
+	for h in holes.duplicate(): # broken ground breaks no further, unless this one is bigger
+		if h.position.distance_to(at) > maxf(h.wide, wide) * 0.8 or absf(h.position.y - at.y) > 0.6: continue
+		if h.wide > wide * 1.05:
+			c.free()
+			return
+		holes.erase(h)
+		h.queue_free()
+	add_child(c)
+	c.setup(at, hard, scenery.arena if scenery else null, scenery.surface(at) if scenery else Kit.shell(Color(0.33, 0.33, 0.34), 0.9, 0.0), soil)
+	holes.append(c)
+	if holes.size() > 24: # the one farthest away goes
+		var eye := get_viewport().get_camera_3d()
+		var worst: Crater = holes[0]
+		if eye: for h in holes: if h.position.distance_squared_to(eye.global_position) > worst.position.distance_squared_to(eye.global_position): worst = h
+		holes.erase(worst)
+		worst.queue_free()
 
 # One frame of flight. Returns true when the round is finished.
 func _advance(r: Array, dt: float) -> bool:
@@ -295,6 +264,12 @@ func _process(dt: float) -> void:
 				p[0].y = p[9] + 0.02
 				p[1] = Vector3(p[1].x * 0.4, absf(p[1].y) * 0.3, p[1].z * 0.4)
 			elif n == "smoke": p[1] *= exp(-dt * 2.0)
+			elif n == "clod":
+				if p[0].y < p[9] + p[4] * 0.5:
+					p[0].y = p[9] + p[4] * 0.5
+					p[1] = Vector3(p[1].x * 0.55, absf(p[1].y) * 0.28 if p[1].y < -0.8 else 0.0, p[1].z * 0.55)
+				var roll := Vector3(p[1].z, 0, -p[1].x)
+				if roll.length_squared() > 0.01: p[8] = Basis(roll.normalized(), minf(roll.length() * 4.0, 14.0) * dt) * p[8]
 		live = live.filter(func(p): return p[2] < p[3])
 		bits[n] = live
 		var k := 0
@@ -308,6 +283,7 @@ func _process(dt: float) -> void:
 			else:
 				b = b * Basis.from_scale(Vector3.ONE * (p[4] + p[5] * (p[2] if n == "smoke" else 0.0)))
 				if n == "smoke" or n == "flash": c.a *= 1 - f
+				elif n == "clod": b = b * Basis.from_scale(Vector3.ONE * clampf((1 - f) * 5, 0.01, 1))
 				elif n == "mark": c.a *= clampf((1 - f) * 4, 0, 1)
 			mm.set_instance_transform(k, Transform3D(b, p[0]))
 			mm.set_instance_color(k, c)

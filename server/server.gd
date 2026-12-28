@@ -5,6 +5,8 @@ const NAMES := ["Tock", "Rivet", "Mumble", "Sprocket", "Dimmer", "Pocket", "Fuse
 var net: Net
 var arena: Arena
 var zone: Zone
+var parcels: Parcels
+var opened := 0 # deliveries that have landed
 var pawns := {} # id -> Pawn
 var people := {} # peer -> [name, body, paint]
 var rounds: Array = [] # bullets in flight: [shooter, gun with fittings, position, velocity, metres flown, view delay, shot tally]
@@ -66,6 +68,8 @@ func start_match() -> void:
 	add_child(arena)
 	arena.build(sd)
 	zone = Zone.new(sd, arena)
+	parcels = Parcels.new(sd, arena, zone)
+	opened = 0
 	for s in arena.loot_spots:
 		var gun := 2
 		var roll := rng.randi() % 100
@@ -84,7 +88,7 @@ func start_match() -> void:
 		var p := Pawn.new()
 		p.id = i + 1
 		p.look = i % 3 if p.peer == 0 else people[p.peer][1]
-		p.paint = i % 6 if p.peer == 0 else people[p.peer][2]
+		p.paint = (i * 5 + 1) % (Rules.PAINTS - 1) if p.peer == 0 else people[p.peer][2]
 		if i < roster.size():
 			p.peer = roster[i]
 			p.title = people[p.peer][0]
@@ -170,7 +174,7 @@ func on_join(peer: int, title: String, version: int, look: int, paint: int) -> v
 		multiplayer.multiplayer_peer.disconnect_peer(peer)
 		return
 	title = title.strip_edges().left(16)
-	people[peer] = [title if title != "" else "Drifter", clampi(look, 0, 2), clampi(paint, 0, 5)]
+	people[peer] = [title if title != "" else "Drifter", clampi(look, 0, 2), clampi(paint, 0, Rules.PAINTS - 1)]
 	print("JOIN ", peer)
 	(multiplayer.multiplayer_peer as ENetMultiplayerPeer).get_peer(peer).set_timeout(0, 180000, 240000) # survive slow loading
 	if not running or people.size() == 1 or time < 45.0: start_match()
@@ -248,6 +252,7 @@ func _physics_process(dt: float) -> void:
 	_fly(dt)
 	_cans(dt)
 	_fuses(dt)
+	if opened < parcels.list.size() and time >= parcels.list[opened].lands: _deliver(parcels.list[opened])
 	if tick % 2 == 0: _snapshots()
 	if ending > 0:
 		ending -= dt
@@ -446,6 +451,22 @@ func _blast(at: Vector3, radius: float, most: float, by: Pawn, code: int, from_c
 		var d: float = c.t.origin.distance_to(at)
 		if c.hp > 0 and d < radius + 1.5: _dent(c, most * 3.2 * (1.0 - d / (radius + 1.5)), by)
 
+# A crate comes down: a gun with everything on it, the golden plating, and repairs for whoever holds the place
+func _deliver(q: Dictionary) -> void:
+	opened += 1
+	for p: Pawn in pawns.values(): # it does not look where it is going
+		if p.alive and not p.gliding and Vector2(p.position.x - q.at.x, p.position.z - q.at.z).length() < Parcels.LID and p.position.y < q.at.y + 3.0: _hurt(p, 500.0, null, 113, q.at + Vector3(0, 4, 0))
+	var gun: int = [4, 6, 9, 3, 7][rng.randi() % 5]
+	var fits := 0
+	for bit in [Rules.SCOPE, Rules.GRIP, Rules.LONGMAG, Rules.QUIET if rng.randf() < 0.5 else 0]: if bit and Rules.can_fit(gun, bit): fits |= bit
+	var heap := [Rules.GOLD, gun, Rules.KIT, Rules.KIT, Rules.AMMO, Rules.KETTLES]
+	for i in heap.size():
+		var a: float = q.way + i * TAU / (heap.size() - 1)
+		var at: Vector3 = q.at + (Vector3.ZERO if i == 0 else Vector3(cos(a), 0, sin(a)) * 0.95)
+		if heap[i] < 100: _drop(gun, at, Rules.tuned(gun, fits).mag, Rules.GUNS[gun].res, false, fits)
+		else: _drop(heap[i], at, 0, 0)
+	stats.parcels = stats.get("parcels", 0) + 1
+
 func _auto_pickup(p: Pawn) -> void:
 	if (tick + p.id) % 6 != 0: return
 	for k in loot.keys():
@@ -476,7 +497,11 @@ func _auto_pickup(p: Pawn) -> void:
 		elif l[0] == Rules.CORE: # what is left in a beaten robot: ammunition for everything and some armour
 			for s in p.slots:
 				if s[0] >= 0: s[2] = mini(s[2] + Rules.GUNS[s[0]].mag * 2, Rules.GUNS[s[0]].res * 2)
-			p.armor = minf(100, p.armor + 25)
+			p.armor = maxf(p.armor, minf(100, p.armor + 25))
+		elif l[0] == Rules.GOLD:
+			if p.armor >= 150: continue
+			p.armor = 150
+			tell("gold", [p.id])
 		else:
 			if p.armor >= 100: continue
 			p.armor = minf(100, p.armor + 50)
@@ -656,7 +681,10 @@ func _hurt(v: Pawn, d: float, by: Pawn, g: int, from: Vector3) -> void:
 	v.alive = false
 	v.died_at = time
 	if by != null and by != v: by.kills += 1
-	else: stats.burned += 1
+	else:
+		stats.burned += 1
+		var why := "lost_%d" % g # -1 the Front, 112 a train, 113 a delivery
+		stats[why] = stats.get(why, 0) + 1
 	if v.car >= 0: _get_out(v, true)
 	_drop(Rules.CORE, _floor(v, v.position), 0, 0, true) # everyone leaves something worth walking over for
 	for s in v.slots:
@@ -701,7 +729,7 @@ func _snapshots() -> void:
 		for q: Pawn in pawns.values():
 			if q == p or not q.alive: continue
 			if p != null and p.alive and q.position.distance_to(at) > 260: continue # never reveal far players
-			var f := int(q.grounded) | int(q.gliding) << 1 | int(q.crouched) << 2 | int(q.aiming) << 3 | int(q.reload_left > 0) << 4 | int(q.climb_left > 0) << 5 | int(q.on_ladder) << 6 | q.heft << 7 | (int(15.0 * clampf(1.0 - q.climb_left / q.climb_time, 0, 1)) << 9 if q.climb_left > 0 else 0) | (q.ride + 1) << 13
+			var f := int(q.grounded) | int(q.gliding) << 1 | int(q.crouched) << 2 | int(q.aiming) << 3 | int(q.reload_left > 0) << 4 | int(q.climb_left > 0) << 5 | int(q.on_ladder) << 6 | q.heft << 7 | (int(15.0 * clampf(1.0 - q.climb_left / q.climb_time, 0, 1)) << 9 if q.climb_left > 0 else 0) | (q.ride + 1) << 13 | int(q.armor > 100) << 16
 			var there := Rail.seen(q, time) # everybody else is told where the train has got to
 			o.append_array(PackedFloat32Array([q.id, there.x, there.y, there.z, q.yaw, q.pitch, f, q.slots[q.slot][0] + q.slots[q.slot][3] * 16, q.car, q.car_yaw]))
 		net.s_snap.rpc_id(peer, o)

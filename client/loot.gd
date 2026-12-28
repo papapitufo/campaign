@@ -85,6 +85,12 @@ static func _build(type: int) -> ArrayMesh:
 			for y in [0.09, 0.35]: k.add(Kit.tube(0.14, 0.14, 0.06, 6), steel, Vector3(0, y, 0))
 			for i in 3: k.add(Kit.block(Vector3(0.035, 0.32, 0.035), 0.008), dark, Vector3(cos(i * TAU / 3) * 0.12, 0.22, sin(i * TAU / 3) * 0.12))
 			for i in 5: k.add(Kit.tube(0.008, 0.008, 0.22, 6), Kit.shell(Color(0.25, 0.03, 0.02), 0.6, 0.0), Vector3(cos(i * 1.3) * 0.2, 0.03, sin(i * 1.3) * 0.2), Vector3(88, i * 70, 0))
+		Rules.GOLD: # a breastplate nobody could overlook, on a velvet stand
+			var gold := Kit.shell(Color(1.0, 0.62, 0.14), 0.18, 0.95)
+			k.add(Kit.block(Vector3(0.52, 0.10, 0.34), 0.03), Kit.shell(Color(0.24, 0.02, 0.04), 0.9, 0.0), Vector3(0, 0.05, 0))
+			k.add(Kit.block(Vector3(0.46, 0.44, 0.10), 0.05), gold, Vector3(0, 0.36, 0), Vector3(-10, 0, 0)).add(Kit.block(Vector3(0.30, 0.30, 0.10), 0.04), gold, Vector3(0, 0.37, 0.035), Vector3(-10, 0, 0))
+			for x in [-0.27, 0.27]: k.add(Kit.block(Vector3(0.16, 0.14, 0.16), 0.05), gold, Vector3(x, 0.56, -0.02), Vector3(0, 0, -x * 70))
+			k.add(Kit.tube(0.055, 0.055, 0.03, 6), Kit.glow(Color(1.0, 0.85, 0.5), 3.0), Vector3(0, 0.40, 0.095), Vector3(80, 0, 0))
 		Rules.FIT: # scope
 			k.add(Kit.tube(0.017, 0.017, 0.17, 18), dark, Vector3(0, 0.035, 0), Vector3(90, 0, 0)).add(Kit.tube(0.027, 0.020, 0.05, 18), dark, Vector3(0, 0.035, -0.105), Vector3(-90, 0, 0)).add(Kit.tube(0.024, 0.019, 0.04, 18), dark, Vector3(0, 0.035, 0.095), Vector3(90, 0, 0))
 			k.add(Kit.tube(0.022, 0.022, 0.003, 18), Kit.shell(Color(0.02, 0.05, 0.09), 0.04, 0.6), Vector3(0, 0.035, -0.1305), Vector3(90, 0, 0)).add(Kit.tube(0.011, 0.011, 0.03, 12), steel, Vector3(0, 0.06, 0)).add(Kit.tube(0.011, 0.011, 0.03, 12), steel, Vector3(0.025, 0.035, 0), side)

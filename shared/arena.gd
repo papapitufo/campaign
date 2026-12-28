@@ -40,7 +40,8 @@ var crowns: Array = [] # [what, where]
 var halls: Array = [] # [Transform3D, width, depth, height, skin, arches]
 var arches: Array = [] # [Transform3D, width, height]
 var things: Array = [] # [kind, Transform3D, size]
-var greens: Array = [] # [foot, height, kind]
+var greens: Array = [] # [foot, height, kind (0 park, 1 cherry, 2 walkway, 3 plane, 4 locust, 5 street cherry), way it faces]
+var bushes: Array = [] # [foot, size, look]: high enough to crouch behind; bots lose sight of whoever does
 var rides: Array = [] # where cars stand at the start: [Transform3D, kind, random]
 var cars := Cars.new()
 var folk: Array = [] # townsfolk, who only stand about: [Transform3D, what they do, trade, random]
@@ -334,10 +335,14 @@ func _collide() -> void:
 		var t: Transform3D = b[0]
 		bs.size = t.basis.get_scale()
 		_shape(body, bs, Transform3D(t.basis.orthonormalized(), t.origin))
+	add_child(body)
+	body = StaticBody3D.new()
 	for t: Transform3D in solids:
 		var bs := BoxShape3D.new()
 		bs.size = t.basis.get_scale()
 		_shape(body, bs, Transform3D(t.basis.orthonormalized(), t.origin))
+	add_child(body)
+	body = StaticBody3D.new() # a second and a third: one body can only hold so many shapes
 	for t in rounds_: _tube(body, t[0] + Vector3(0, t[2] / 2, 0), t[1], t[2])
 	for t in tanks: _tube(body, t[0] + Vector3(0, t[2] / 2 - 0.3, 0), t[1], t[2] + 0.6)
 	for t: Transform3D in barrels: _tube(body, t.origin + Vector3(0, 0.44, 0), 0.31, 0.88)
@@ -469,6 +474,10 @@ func _solid(t: Transform3D, at: Vector3, size: Vector3) -> void:
 	solids.append(t * Transform3D(Basis.from_scale(size), at))
 
 # Mark ground as taken, for routing and for placing things
+func in_bush(p: Vector3) -> bool:
+	for b in bushes: if absf(p.x - b[0].x) < 1.1 * b[1] and absf(p.z - b[0].z) < 1.1 * b[1]: return true
+	return false
+
 func block(x: float, z: float, w: float, d: float) -> void:
 	nav.fill_solid_region(Rect2i(Vector2i(floori((x - w / 2 - 0.3) / CELL), floori((z - d / 2 - 0.3) / CELL)), Vector2i.ZERO).expand(Vector2i(ceili((x + w / 2 + 0.3) / CELL), ceili((z + d / 2 + 0.3) / CELL))))
 

@@ -27,6 +27,7 @@ var best_gun := 0
 var toss := 0.0 # winding up a throw
 var path: Array[Vector3] = []
 var path_for := Vector3.INF
+var heard := -1.0 # the last delivery it made up its mind about
 var knock := 0.0 # until it may use a door again
 
 func _init(server: Node, pawn: Pawn, sd: int) -> void:
@@ -55,7 +56,7 @@ func _loot_goal(a: Arena) -> Vector3: # bots search ground floors and open groun
 
 func _wander() -> Vector3:
 	var a: Arena = sv.arena
-	if sv.time > 60.0 and rng.randf() < 0.7: return _inside(sv.zone.next_ring(sv.time))
+	if rng.randf() < lerpf(0.0, 0.75, smoothstep(70.0, 240.0, sv.time)): return _inside(sv.zone.next_ring(sv.time))
 	if a.rail and rng.randf() < 0.10: # down to the trains, or up to them
 		var p: Vector3 = a.rail.spots[rng.randi() % a.rail.spots.size()]
 		if me.position.distance_to(p) < 90.0: return p
@@ -85,10 +86,12 @@ func _think() -> void:
 		if p == me or not p.alive or p.gliding: continue
 		var d := me.position.distance_to(p.position)
 		if d > best: continue
+		if p.peer == 0 and d > lerpf(9.0, 110.0, smoothstep(60.0, 430.0, sv.time)) and p.brain.foe != me: continue # among themselves they loot first and hunt later
 		if p.peer != 0 and sv.level < 2 and (sv.time < 40.0 or d > 45.0): continue # let people land and loot
 		var to := (p.eye() - me.eye()).normalized()
 		if d > 14 and to.dot(Rules.forward(yaw, 0)) < 0.2: continue
 		if p.crouched and d > 40: continue
+		if p.crouched and d > 7.0 and p.brain == null and sv.arena.in_bush(p.position) and foe != p: continue # keeping down behind the greenery
 		if me.ray(me.eye(), p.eye()).is_empty() and (sv.clouds.is_empty() or not sv.smoked(me.eye(), p.eye())):
 			best = d
 			foe = p
@@ -102,7 +105,7 @@ func _think() -> void:
 	var st: Array = sv.zone.status(sv.time)
 	var safe: Vector3 = sv.zone.next_ring(sv.time)
 	var gap := Vector2(me.position.x - safe.x, me.position.z - safe.y).length() - safe.z * 0.85
-	hurry = (st[2] or st[1] < 12.0 + gap / 6.0) and gap > 0
+	hurry = (st[2] or st[1] < 22.0 + gap / 3.5) and gap > 0
 	if hurry:
 		if Vector2(goal.x - safe.x, goal.z - safe.y).length() > safe.z * 0.8: goal = _inside(safe)
 	elif me.slots[1][0] < 0 or rng.randf() < 0.15 or (me.hp < 70 and me.balms + me.kits == 0):
@@ -114,6 +117,11 @@ func _think() -> void:
 			if d < near and absf(l[1].y - me.position.y) < 2.5 and (me.slots[1][0] < 0 or cure) and sv.zone.outside(l[1], sv.time + 20.0) < 0:
 				near = d
 				goal = l[1]
+	var post: Dictionary = sv.parcels.news(sv.time)
+	if not post.is_empty() and post.called != heard and sv.time > post.lands - 12.0: # one roll each: worth the walk, or a trap?
+		heard = post.called
+		if not hurry and me.position.distance_to(post.at) < 150.0 and me.hp > 45 and rng.randf() < 0.55: goal = post.at
+	elif goal == post.get("at", Vector3.INF) and sv.time < post.lands + 0.5 and me.position.distance_to(goal) < 9.0: goal = post.at + Vector3(rng.randf_range(-7, 7), 0, rng.randf_range(-7, 7)) # not underneath
 	if Vector2(goal.x - me.position.x, goal.z - me.position.z).length() < 2.5: goal = _wander()
 	if rng.randf() < 0.25: strafe = -strafe
 	err = Vector2(rng.randfn(), rng.randfn()) * lerpf(0.075, 0.014, skill)
@@ -134,6 +142,44 @@ func _find_cover() -> void:
 			cover = p
 	cover_for = 5.0
 
+# Stuck in a room: feel out the floor in small steps, round tables and through inner doorways, to the nearest way out.
+const PACE := 0.6
+var aim_for := Vector3.INF # the point it is walking to, the closest it has been, and for how long it has got no closer
+var closest := INF
+var no_nearer := 0.0
+var indoors := 0 # points of the path that are still inside
+func _way_out(house: int) -> Array[Vector3]:
+	var h: Dictionary = sv.arena.houses[house]
+	var from := me.position
+	var y := from.y + 0.45
+	var seen := {Vector2i.ZERO: Vector2i.ZERO}
+	var line: Array[Vector2i] = [Vector2i.ZERO]
+	var n := 0
+	while n < line.size() and n < 1100:
+		var c := line[n]
+		n += 1
+		var p := Vector3(from.x + c.x * PACE, y, from.z + c.y * PACE)
+		for o: Transform3D in h.doors:
+			var q: Vector3 = o.affine_inverse() * p
+			if absf(q.x) > 0.5 or q.z < 0.7 or q.z > 1.7 or absf(q.y) > 1.2: continue
+			var out: Array[Vector3] = [p - Vector3(0, 0.45, 0)]
+			while c != Vector2i.ZERO:
+				out.push_front(Vector3(from.x + c.x * PACE, from.y, from.z + c.y * PACE))
+				c = seen[c]
+			return out
+		for d in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+			if seen.has(c + d): continue
+			var to := p + Vector3(d.x, 0, d.y) * PACE
+			var side := Vector3(-d.y, 0, d.x) * 0.27
+			var free := true
+			for e in [-side, side]:
+				var hit := me.ray(p + e, to + e + Vector3(d.x, 0, d.y) * 0.2)
+				if not hit.is_empty() and not hit.collider.has_meta("door"): free = false
+			if not free: continue
+			seen[c + d] = c
+			line.append(c + d)
+	return []
+
 # The next point on the way to the goal, going through doors.
 func _step_to() -> Vector3:
 	if me.gliding: return goal
@@ -143,7 +189,10 @@ func _step_to() -> Vector3:
 		for q in sv.arena.inside:
 			if q[0] == goal: house = q[1]
 		path = sv.arena.route(me.position, goal, house)
-	while path.size() > 1 and Vector2(path[0].x - me.position.x, path[0].z - me.position.z).length() < 0.7: path.pop_front()
+		indoors = 0
+	while path.size() > 1 and Vector2(path[0].x - me.position.x, path[0].z - me.position.z).length() < (0.7 if indoors == 0 else 0.4):
+		path.pop_front()
+		indoors = maxi(0, indoors - 1)
 	return path[0]
 
 func input(dt: float) -> PackedFloat32Array:
@@ -200,14 +249,15 @@ func input(dt: float) -> PackedFloat32Array:
 	else:
 		seen_for = maxf(0, seen_for - dt * 2)
 		move = Vector2(0, -1)
-		if not me.gliding: b |= Rules.SPRINT
+		if not me.gliding and indoors == 0: b |= Rules.SPRINT
 		if me.hp < 60 and me.balms + me.kits > 0: b |= Rules.HEAL
 		if me.slots[me.slot][1] < gun.mag * 0.5: b |= Rules.RELOAD
 		if sv.time > 1 and int(sv.time * 2) % 2 == 0: b |= Rules.USE
 		# walk around things that block the way
 		var ahead := Rules.forward(want + detour, 0)
 		var low := me.position + Vector3(0, 0.8, 0)
-		var block := {} if me.gliding else me.ray(low, low + ahead * 2.4)
+		if indoors > 0: detour = 0.0
+		var block := {} if me.gliding or indoors > 0 else me.ray(low, low + ahead * 2.4)
 		knock -= dt
 		var door: Array = sv.arena.door_near(me.position, yaw) if not me.gliding else [-1, INF]
 		if door[0] >= 0:
@@ -224,10 +274,27 @@ func input(dt: float) -> PackedFloat32Array:
 		if me.position.distance_to(last) < 1.2 * dt and me.grounded: stuck += dt
 		else: stuck = maxf(0, stuck - dt)
 		if stuck > 0.5: b |= Rules.JUMP
-		if stuck > 2.0:
+		var gap := Vector2(to.x, to.z).length()
+		if not path.is_empty() and path[0] != aim_for or gap < closest - 0.4:
+			aim_for = path[0] if not path.is_empty() else Vector3.INF
+			closest = gap
+			no_nearer = 0.0
+		elif not me.gliding: no_nearer += dt # shuffling along a wall is not getting anywhere either
+		if stuck > 2.0 or no_nearer > 4.0:
 			stuck = 0
-			path_for = Vector3.INF
-			goal = _wander()
+			no_nearer = 0.0
+			closest = INF
+			var house: int = sv.arena.house_at(me.position)
+			var out: Array[Vector3] = _way_out(house) if house >= 0 else ([] as Array[Vector3])
+			if out.is_empty():
+				path_for = Vector3.INF
+				goal = _wander()
+			else:
+				if sv.arena.inside.any(func(q): return q[0] == goal): goal = _inside(sv.zone.next_ring(sv.time)) # not that room again
+				path_for = goal
+				path = out
+				indoors = out.size()
+				path.append_array(sv.arena.route(out[-1] + Vector3(0, 0, 0), goal, -1))
 	last = me.position
 	if foe == null and me.hp < 60 and me.balms + me.kits > 0 and me.heal_left <= 0 and int(sv.time * 4) % 2 == 0: b |= Rules.HEAL
 	b |= Rules.PICK * (best_gun + 1)

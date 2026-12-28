@@ -89,9 +89,9 @@ def plan(c, y): # half width along the length
     return w
 def section(c, y):
     w = plan(c, y); zb = curve(c["under"], y); zd = curve(c["deck"], y); zs = zd - curve(c["drop"], y); fl = sum(math.exp(-((y - a) / 0.46) ** 2) for a in c["axles"]) * c["flare"]
-    crease = lerp(zb, zs, 0.70)
-    return [(0, zb), (0.55 * w, zb), (0.86 * w, zb + 0.005), (0.945 * w + fl * 0.6, zb + 0.06), (0.965 * w + fl, zb + 0.17), (0.978 * w + fl, lerp(zb, zs, 0.42)), (0.992 * w + fl * 0.8, crease - 0.055), (1.0 * w + fl * 0.6, crease), (0.985 * w + fl * 0.35, lerp(crease, zs, 0.55)),
-            (0.955 * w, zs - 0.018), (0.905 * w, zs + 0.012), (0.72 * w, lerp(zs, zd, 0.72)), (0.38 * w, lerp(zs, zd, 0.97)), (0, zd)]
+    crease = lerp(zb, zs, 0.72); mid = lerp(zb, zs, 0.34); h = zs - zb # pairs of lines close together keep an edge crisp when the surface is smoothed
+    return [(0, zb), (0.55 * w, zb), (0.87 * w, zb + 0.004), (0.935 * w + fl * 0.5, zb + 0.022), (0.962 * w + fl, zb + 0.075), (0.966 * w + fl, zb + 0.16 * h), (0.955 * w + fl, mid - 0.03 * h), (0.960 * w + fl, mid + 0.05 * h), (0.984 * w + fl * 0.8, crease - 0.10 * h), (0.998 * w + fl * 0.6, crease - 0.018),
+            (1.0 * w + fl * 0.6, crease + 0.002), (0.982 * w + fl * 0.45, crease + 0.022), (0.966 * w + fl * 0.2, lerp(crease, zs, 0.72)), (0.957 * w, zs - 0.020), (0.946 * w, zs - 0.002), (0.905 * w, zs + 0.010), (0.70 * w, lerp(zs, zd, 0.66)), (0.655 * w, lerp(zs, zd, 0.86)), (0.62 * w, lerp(zs, zd, 0.88)), (0.36 * w, lerp(zs, zd, 0.98)), (0, zd)]
 def lower(c, sub):
     L = c["L"]; ys = [-L + 0.05 + (2 * L - 0.10) * i / 30 for i in range(31)]; rings = []
     for y in ys: rings.append([(x, y, z) for x, z in section(c, y)])
@@ -196,12 +196,12 @@ def wheel(detail, r, w):
     return ps
 
 def car(name, c, detail):
-    sub = [2, 1, 0][detail]; L = c["L"]; W = c["W"]; low = lower(c, sub); whole = copy(low); inner = shrink(low, 0.016); parts = []; r = c["r"]
+    sub = [2, 1, 0][detail]; L = c["L"]; W = c["W"]; low = lower(c, [1, 0, 0][detail]); whole = copy(low); inner = shrink(low, 0.016); parts = []; r = c["r"]
     tree = BVHTree.FromPolygons([v.co[:] for v in low.data.vertices], [p.vertices[:] for p in low.data.polygons])
     # wheel arches
     for a in c["axles"]:
         for s in (-1, 1):
-            t = lathe([(0.0001, 0), (r + 0.055, 0), (r + 0.055, 0.42), (0.0001, 0.42)], [40, 24, 16][detail], "black", Matrix.Translation((s * (W + 0.12) - (0.42 if s > 0 else 0), a, r))); cut(low, t); cut(inner, t); kill(t)
+            t = lathe([(0.0001, 0), (r + 0.036, 0), (r + 0.036, 0.42), (0.0001, 0.42)], [40, 24, 16][detail], "black", Matrix.Translation((s * (W + 0.12) - (0.42 if s > 0 else 0), a, r))); cut(low, t); cut(inner, t); kill(t)
     # room inside
     g = c["cabin"]; hole = prism(rounded(-g["wb"] + 0.07, g["rb"] + 0.22, g["wb"] - 0.07, g["fb"] - 0.16, 0.08), "z", 0.33 if c["L"] < 4 else 0.55, 3.5, "inside")
     if detail < 2: cut(low, hole)
@@ -247,6 +247,24 @@ def car(name, c, detail):
         hub = V((-0.38, dash - 0.30, g["z"] - 0.02)); m = Matrix.Translation(hub) @ Matrix.Rotation(math.radians(-90 - 24), 4, "X").to_3x3().to_4x4()
         ringp = [(0.175 + 0.014 * math.cos(math.tau * i / 8), 0.014 * math.sin(math.tau * i / 8)) for i in range(9)]; w = lathe(ringp, 28, "black"); w.data.transform(Matrix.Rotation(math.radians(-90), 4, "Z")); w.data.transform(Matrix.Translation(hub) @ Matrix.Rotation(math.radians(-24), 4, "X")); parts.append(w)
         parts.append(block((0.34, 0.02, 0.05), tuple(hub), "black", 0.008, (-24, 0, 0))); parts.append(tube(tuple(hub), (hub.x, dash + 0.1, hub.z - 0.12), 0.03, "black"))
+        # what makes it look assembled: arch lips, bumpers, trim under the windows, gutters in the roof, lamps on the corners
+        u = curve(c["under"], 0); bus = L > 4
+        for a in c["axles"]: parts += lip(tree, a, r, W, c.get("arch", "paint"), detail)
+        gl = [q for q in g["side"] if q[2] in ("glass", "pillar", "seal")]
+        if not bus and gl:
+            y0, y1 = gl[0][0], gl[-1][0]
+            for s in (-1, 1):
+                parts.append(block((0.020, y0 - y1, 0.018), (s * (g["wb"] + 0.010), (y0 + y1) / 2, g["z"] + 0.030), c.get("trim", "chrome"), 0.006, seg=1))
+                parts.append(block((0.012, (g["fr"] - g["rr"]) * 0.94, 0.010), (s * g["wr"] * 0.955, (g["fr"] + g["rr"]) / 2, g["roof"] + g["crown"] * 0.45), "black", 0.003, seg=1))
+            parts.append(block((0.030, 0.13, 0.055), (0, g["rr"] + 0.16, g["roof"] + g["crown"] + 0.035), "black", 0.012, (-16, 0, 0)))
+            parts.append(block((0.34, 0.02, 0.022), (0, g["rr"] - 0.035, g["roof"] + 0.004), "tail", 0.006, seg=1))
+            parts.append(block((1.3 * g["wb"], 0.10, 0.018), (0, g["fb"] - 0.005, g["z"] + 0.022), "black", 0.006, seg=1)) # cowl under the windscreen
+        for end, z, h, mat in c.get("strips", []): parts += across(tree, z, h, end, W * 0.80, mat)
+        for z, h, y0, y1, mat in c.get("rubs", []): parts += along(tree, z, h, y0, y1, mat)
+        for y, z, mat in c.get("marks", []):
+            x = side_x(tree, y, z)
+            for s in (-1, 1): parts.append(block((0.016, 0.10, 0.030), (s * (x + 0.002), y, z), mat, 0.005, seg=1))
+        for s, z in c.get("badge", []): y = front_y(tree, 0, z, s); parts.append(block((0.13, 0.016, 0.050), (0, y + s * 0.008, z), "chrome", 0.007))
         # number plates and badge
         for s, z in ((1, c["plates"][0]), (-1, c["plates"][1])): y = front_y(tree, 0.0, z, s); parts.append(block((0.34, 0.014, 0.17), (0, y + s * 0.010, z), "plate", 0.008)); parts.append(block((0.36, 0.010, 0.19), (0, y + s * 0.004, z), "black", 0.008))
         for f in c.get("extra", []): parts += f(tree, detail)
@@ -256,6 +274,27 @@ def car(name, c, detail):
         if o not in (low, cab): smooth(o)
     for o in wh: smooth(o)
     kill(whole, inner); return join(f"{name}_L{detail}", parts), join(f"{name}_glass_L{detail}", [pane]), join(f"{name}_wheel_L{detail}", wh)
+
+def across(tree, z, h, end, half, mat, out=0.010, deep=0.03, n=10): # a strip round the nose or the tail
+    ps = []; pts = [(x, front_y(tree, x, z, end)) for x in (lerp(-half, half, i / n) for i in range(n + 1))]
+    for (a, b), (c_, d) in zip(pts, pts[1:]):
+        m = math.degrees(math.atan2(d - b, c_ - a)); l = math.hypot(c_ - a, d - b); ps.append(block((l + 0.004, deep, h), ((a + c_) / 2, (b + d) / 2 + end * (out - deep / 2), z), mat, 0.005, (0, 0, m), 1))
+    return ps
+def along(tree, z, h, y0, y1, mat, out=0.006, deep=0.02, n=8): # a strip down both sides
+    ps = []; pts = [(y, side_x(tree, y, z)) for y in (lerp(y0, y1, i / n) for i in range(n + 1))]
+    for (a, b), (c_, d) in zip(pts, pts[1:]):
+        for s in (-1, 1): ps.append(block((deep, math.hypot(c_ - a, d - b) + 0.004, h), (s * ((b + d) / 2 + out - deep / 2), (a + c_) / 2, z), mat, 0.004, (0, 0, -s * math.degrees(math.atan2(d - b, c_ - a))), 1))
+    return ps
+def lip(tree, y, r, W, mat, detail): # the rolled edge round a wheel
+    vs = []; fs = []; n = [30, 16, 8][detail]; prof = ((-0.004, -0.05), (-0.004, 0.010), (0.010, 0.016), (0.026, 0.010), (0.040, -0.006))
+    for i in range(n + 1):
+        a = math.radians(lerp(-12, 192, i / n)); cy, cz = math.cos(a), math.sin(a); x = side_x(tree, y + cy * (r + 0.05), max(r + cz * (r + 0.05), 0.24))
+        x = x if x > W * 0.8 else W * 0.95
+        for dr, dx in prof: vs.append((x + dx, y + cy * (r + 0.036 + dr), r + cz * (r + 0.036 + dr)))
+    k = len(prof)
+    for i in range(n):
+        for j in range(k - 1): a = i * k + j; fs.append((a, a + 1, a + k + 1, a + k))
+    o = mesh("lip", vs, fs, [mat], [0] * len(fs)); q = copy(o); q.data.transform(Matrix.Scale(-1, 4, (1, 0, 0))); q.data.flip_normals(); return [o, q]
 
 def join(name, objs):
     for o in objs: # material number into the vertex colour, so a whole car is one surface
@@ -284,6 +323,16 @@ def pipes(y, z, xs):
     def f(tree, detail): return [lathe([(0.030, 0), (0.036, 0), (0.036, 0.12), (0.028, 0.12), (0.028, 0.02)], 16, "chrome", Matrix.Translation((x, y + 0.12, z)) @ Matrix.Rotation(math.radians(-90), 4, "Z")) for x in xs]
     return f
 
+def cargo(tree, d): # the box, its frame, the shutter at the back, lamps on the corners
+    y0, y1, z0, z1, w = -2.98, 0.78, 1.02, 3.02, 1.07; cy, cz = (y0 + y1) / 2, (z0 + z1) / 2; out = [block((2 * w, y1 - y0, z1 - z0), (0, cy, cz), "paint", 0.02, seg=1)]
+    for s in (-1, 1):
+        for y in (y0, y1): out.append(block((0.07, 0.07, z1 - z0 + 0.02), (s * (w - 0.02), y + (0.02 if y < 0 else -0.02), cz), "chrome", 0.015, seg=1))
+        for z in (z0, z1): out.append(block((0.06, y1 - y0, 0.07), (s * (w - 0.015), cy, z), "chrome", 0.015, seg=1))
+        for y in (y0 + 0.2, y1 - 0.2): out.append(block((0.02, 0.10, 0.035), (s * (w + 0.012), y, z1 - 0.10), "amber" if y > 0 else "tail", 0.006, seg=1))
+        out.append(block((0.30, 0.03, 0.05), (s * 0.7, y0 - 0.012, z1 - 0.06), "tail", 0.008, seg=1))
+    for i in range(9): z = lerp(z0 + 0.12, z1 - 0.22, i / 8); out.append(block((2 * w - 0.22, 0.03, 0.195), (0, y0 - 0.012, z), "plate", 0.012, seg=1))
+    out.append(block((0.16, 0.04, 0.05), (0, y0 - 0.04, z0 + 0.16), "steel", 0.01)); out.append(block((1.7, 0.30, 0.05), (0, y0 - 0.10, 0.50), "steel", 0.01)); return out
+
 CARS = {
  "sedan": {"L": 2.36, "W": 0.93, "r": 0.335, "wheel_w": 0.225, "axles": (1.42, -1.38), "flare": 0.018, "nose": 0.5,
   "under": [(-2.36, 0.34), (-1.9, 0.24), (0, 0.20), (1.9, 0.20), (2.36, 0.24)],
@@ -294,6 +343,7 @@ CARS = {
   "faces": [([(0.50, 0.585), (0.86, 0.615), (0.88, 0.700), (0.80, 0.715), (0.50, 0.660)], 1, "lens", True), (rounded(-0.44, 0.515, 0.44, 0.655, 0.03), 1, "black", False), (rounded(-0.62, 0.275, 0.62, 0.375, 0.03), 1, "black", False),
    ([(0.46, 0.745), (0.90, 0.755), (0.90, 0.865), (0.60, 0.850), (0.46, 0.815)], -1, "tail", True), (rounded(-0.44, 0.768, 0.44, 0.792, 0.008), -1, "tail", False), (rounded(-0.60, 0.36, 0.60, 0.42, 0.02), -1, "black", False)],
   "seams": [([(0.90, 0.90), (0.93, 0.62), (0.88, 0.32)], "x"), ([(-0.33, 0.92), (-0.33, 0.32)], "x"), ([(-1.30, 0.92), (-1.20, 0.72), (-0.98, 0.52), (-0.94, 0.32)], "x"), ([(0.88, 0.305), (-0.94, 0.305)], "x"), ([(-0.76, 1.12), (-0.79, 2.02), (-0.62, 2.20), (0.62, 2.20), (0.79, 2.02), (0.76, 1.12)], "z"), ([(-0.70, -1.80), (-0.74, -2.6)], "z"), ([(0.70, -1.80), (0.74, -2.6)], "z")],
+  "strips": [(1, 0.44, 0.030, "black"), (1, 0.225, 0.045, "black"), (1, 0.676, 0.014, "chrome"), (-1, 0.50, 0.050, "black"), (-1, 0.29, 0.050, "black")], "rubs": [(0.50, 0.050, 0.93, -0.92, "black")], "marks": [(1.98, 0.56, "amber"), (-1.98, 0.60, "tail")], "badge": [(-1, 0.875)],
   "handles": [(-0.16, 0.795), (-1.10, 0.805)], "mirror": (0.70, 1.00), "mx": 0.80, "seat": (0.08, 0.47), "back": -0.86, "plates": (0.445, 0.62), "extra": [bars(0.52, 0.65, 5, 0.43, 1, "chrome"), pipes(-2.36, 0.32, (-0.52, 0.52))]},
  "suv": {"L": 2.38, "W": 0.98, "r": 0.385, "wheel_w": 0.25, "axles": (1.45, -1.42), "flare": 0.028, "nose": 0.3,
   "under": [(-2.38, 0.42), (-1.9, 0.33), (0, 0.30), (1.9, 0.31), (2.38, 0.36)],
@@ -304,6 +354,7 @@ CARS = {
   "faces": [([(0.56, 0.80), (0.90, 0.83), (0.91, 0.93), (0.56, 0.895)], 1, "lens", True), (rounded(-0.50, 0.70, 0.50, 0.895, 0.03), 1, "black", False), (rounded(-0.70, 0.42, 0.70, 0.55, 0.03), 1, "black", False), ([(0.74, 0.48), (0.86, 0.50), (0.86, 0.60), (0.74, 0.58)], 1, "amber", True),
    ([(0.70, 0.72), (0.93, 0.74), (0.93, 1.03), (0.78, 1.03), (0.70, 0.90)], -1, "tail", True), (rounded(-0.72, 0.42, 0.72, 0.56, 0.03), -1, "black", False)],
   "seams": [([(0.95, 1.06), (0.98, 0.74), (0.92, 0.42)], "x"), ([(-0.28, 1.08), (-0.28, 0.42)], "x"), ([(-1.25, 1.08), (-1.22, 0.92), (-0.98, 0.66), (-0.94, 0.42)], "x"), ([(0.92, 0.41), (-0.94, 0.41)], "x"), ([(-0.80, 1.16), (-0.83, 2.05), (-0.70, 2.24), (0.70, 2.24), (0.83, 2.05), (0.80, 1.16)], "z")],
+  "arch": "black", "strips": [(1, 0.62, 0.030, "black"), (1, 0.375, 0.060, "black"), (-1, 0.62, 0.060, "black"), (-1, 0.40, 0.070, "black")], "rubs": [(0.50, 0.11, 0.98, -0.95, "black")], "marks": [(2.02, 0.76, "amber"), (-2.02, 0.80, "tail")], "badge": [(-1, 0.96)],
   "handles": [(-0.12, 0.945), (-1.05, 0.955)], "mirror": (0.76, 1.19), "mx": 0.86, "seat": (0.12, 0.62), "back": -0.80, "plates": (0.60, 0.80), "extra": [bars(0.71, 0.885, 4, 0.49, 1, "chrome"), rails(-1.7, 0.25, 0.60, 1.775), pipes(-2.37, 0.38, (0.55,))]},
  "coupe": {"L": 2.22, "W": 0.94, "r": 0.345, "wheel_w": 0.265, "axles": (1.32, -1.28), "flare": 0.036, "nose": 0.5,
   "under": [(-2.22, 0.30), (-1.8, 0.19), (0, 0.15), (1.8, 0.15), (2.22, 0.19)],
@@ -314,6 +365,7 @@ CARS = {
   "faces": [([(0.46, 0.500), (0.84, 0.580), (0.86, 0.625), (0.76, 0.622), (0.46, 0.530)], 1, "lens", True), (rounded(-0.70, 0.22, 0.70, 0.36, 0.05), 1, "black", False),
    (rounded(-0.84, 0.735, 0.84, 0.775, 0.015), -1, "tail", False), (rounded(-0.60, 0.29, 0.60, 0.42, 0.03), -1, "black", False)],
   "seams": [([(0.72, 0.83), (0.76, 0.55), (0.70, 0.27)], "x"), ([(-0.62, 0.86), (-0.62, 0.55), (-0.72, 0.27)], "x"), ([(0.70, 0.255), (-0.72, 0.255)], "x"), ([(-0.66, 1.05), (-0.62, 1.95), (0.62, 1.95), (0.66, 1.05)], "z"), ([(-0.70, -1.66), (-0.74, -2.6)], "z"), ([(0.70, -1.66), (0.74, -2.6)], "z")],
+  "trim": "black", "strips": [(1, 0.185, 0.030, "black"), (-1, 0.24, 0.060, "black")], "marks": [(1.90, 0.44, "amber"), (-1.90, 0.52, "tail")], "badge": [(-1, 0.68)],
   "handles": [(-0.44, 0.735)], "handle": "black", "mirror": (0.50, 0.93), "mx": 0.78, "seat": (-0.10, 0.27), "back": None, "plates": (0.415, 0.58), "extra": [bars(0.225, 0.355, 3, 0.68, 1), pipes(-2.24, 0.27, (-0.30, -0.20, 0.20, 0.30)),
    lambda tree, d: [block((1.62, 0.24, 0.026), (0, -2.02, 1.075), "paint", 0.010, (-7, 0, 0)), block((0.03, 0.14, 0.15), (-0.62, -2.0, 0.995), "black", 0.008), block((0.03, 0.14, 0.15), (0.62, -2.0, 0.995), "black", 0.008)]]},
  "van": {"L": 2.62, "W": 1.00, "r": 0.365, "wheel_w": 0.235, "axles": (1.66, -1.54), "flare": 0.012, "nose": 0.3,
@@ -325,7 +377,19 @@ CARS = {
   "faces": [([(0.58, 0.70), (0.90, 0.74), (0.90, 0.88), (0.66, 0.86)], 1, "lens", True), (rounded(-0.52, 0.66, 0.52, 0.80, 0.03), 1, "black", False), (rounded(-0.76, 0.36, 0.76, 0.52, 0.03), 1, "black", False),
    ([(0.84, 0.66), (0.95, 0.66), (0.95, 1.06), (0.84, 1.06)], -1, "tail", True), (rounded(-0.80, 0.38, 0.80, 0.52, 0.03), -1, "black", False)],
   "seams": [([(1.42, 1.09), (1.36, 0.80), (1.22, 0.62), (1.20, 0.38)], "x"), ([(0.40, 1.10), (0.40, 0.38)], "x"), ([(1.20, 0.37), (0.40, 0.37)], "x"), ([(-0.95, 1.10), (-0.95, 0.38)], "x"), ([(0.32, 1.10), (0.32, 0.38)], "x")],
+  "arch": "black", "trim": "black", "strips": [(1, 0.56, 0.060, "black"), (1, 0.33, 0.060, "black"), (-1, 0.55, 0.080, "black"), (-1, 0.36, 0.060, "black")], "rubs": [(0.56, 0.085, 1.16, -1.08, "black")], "marks": [(2.25, 0.66, "amber"), (-2.30, 0.66, "tail")],
   "handles": [(0.54, 0.95), (0.18, 0.95)], "handle": "black", "mirror": (1.42, 1.26), "mx": 0.96, "seat": (0.80, 0.68), "back": None, "plates": (0.585, 0.74), "extra": [bars(0.665, 0.795, 3, 0.51, 1, "chrome")]},
+ "truck": {"L": 2.95, "W": 1.04, "r": 0.41, "wheel_w": 0.235, "axles": (2.02, -1.72), "flare": 0.006, "nose": 0.3,
+  "under": [(-2.95, 0.52), (0, 0.44), (2.3, 0.42), (2.95, 0.44)],
+  "deck": [(-2.95, 1.02), (0.6, 1.04), (0.8, 1.24), (2.20, 1.24), (2.55, 1.18), (2.80, 1.10), (2.90, 1.02), (2.95, 0.92)],
+  "drop": [(-2.95, 0.03), (0, 0.03), (2.1, 0.04), (2.95, 0.04)],
+  "cabin": {"wb": 0.955, "wr": 0.850, "z": 1.21, "roof": 2.12, "crown": 0.03, "fb": 2.42, "fr": 1.62, "rb": 0.86, "rr": 0.92, "bulge": 0.010, "bow": 0.14, "rear": False,
+   "side": [(2.12, 1.48, "paint"), (1.98, 1.44, "seal"), (1.92, 1.42, "glass"), (1.60, 1.34, "glass"), (1.24, 1.18, "seal"), (1.18, 1.14, "paint"), (1.10, 1.08, "blank"), (1.00, 1.02, "blank")]},
+  "faces": [([(0.60, 0.82), (0.92, 0.84), (0.92, 1.00), (0.68, 0.99)], 1, "lens", True), (rounded(-0.54, 0.76, 0.54, 0.98, 0.03), 1, "black", False), (rounded(-0.80, 0.48, 0.80, 0.62, 0.03), 1, "black", False),
+   ([(0.74, 0.62), (0.92, 0.62), (0.92, 0.76), (0.74, 0.76)], -1, "tail", True)],
+  "seams": [([(1.94, 1.20), (1.90, 0.92), (1.62, 0.76), (1.56, 0.56)], "x"), ([(1.16, 1.20), (1.16, 0.56)], "x"), ([(1.56, 0.55), (1.16, 0.55)], "x")],
+  "arch": "black", "trim": "black", "strips": [(1, 0.68, 0.10, "black"), (1, 0.47, 0.07, "black"), (-1, 0.54, 0.09, "black")], "marks": [(2.55, 0.80, "amber")],
+  "handles": [(1.30, 1.06)], "handle": "black", "mirror": (1.98, 1.46), "mx": 0.98, "seat": (1.28, 0.78), "back": None, "plates": (0.70, 0.68), "extra": [bars(0.77, 0.97, 4, 0.53, 1, "chrome"), cargo]},
  "bus": {"L": 4.85, "W": 1.24, "r": 0.48, "wheel_w": 0.30, "axles": (3.05, -2.95), "flare": 0.0, "nose": 0.2,
   "under": [(-4.85, 0.36), (0, 0.30), (4.85, 0.34)], "deck": [(-4.85, 1.24), (-4.75, 1.30), (4.75, 1.30), (4.85, 1.24)], "drop": [(-4.85, 0.02), (4.85, 0.02)],
   "cabin": {"wb": 1.185, "wr": 1.135, "z": 1.27, "roof": 2.88, "crown": 0.04, "fb": 4.80, "fr": 4.62, "rb": -4.80, "rr": -4.74, "bulge": 0.006, "bow": 0.16,

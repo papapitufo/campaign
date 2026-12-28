@@ -2,7 +2,7 @@ extends SceneTree
 # Fits the human clips of the Universal Animation Library to the people in assets/people, and adds the work they do.
 # Run: Godot --headless --path . -s res://art/motion/people.gd   ->  assets/people/<name>.res (an AnimationLibrary each)
 const TAKE := ["Idle", "Idle_Talking", "Interact", "Sitting_Idle", "Sitting_Talking", "Walk", "Fixing_Kneeling", "Crouch_Idle"]
-const WORK := {"Sweep": ["Idle", 2.4], "Tray": ["Idle", 3.2], "Push": ["Walk", 0.0], "Wipe": ["Idle", 1.6], "Type": ["Sitting_Idle", 2.0], "Cower": ["Crouch_Idle", 1.2], "Hold": ["Idle", 3.2]}
+const WORK := {"Sweep": ["Idle", 2.4], "Tray": ["Idle", 3.2], "Push": ["Walk", 0.0], "Wipe": ["Idle", 1.6], "Type": ["Sitting_Idle", 2.0], "Cower": ["Crouch_Idle", 1.2], "Hold": ["Idle", 3.2], "Strum": ["Idle", 1.8], "Lead": ["Walk", 0.0], "Carry": ["Walk", 0.0], "Water": ["Idle", 3.0], "Phone": ["Idle", 4.0]}
 const FPS := 20.0
 var src: Skeleton3D
 var sid := {}
@@ -198,6 +198,34 @@ func _work(sk: Skeleton3D, id: Dictionary, clip: String, u: float) -> void:
 			_reach(sk, id, "r", hips + Vector3(-0.06, 0.30, 0.30), Vector3(-1, -0.6, 0), Vector3(0.8, 0, 0.6), Vector3(0.6, 0, -0.8))
 			_reach(sk, id, "l", hips + Vector3(0.02, 0.14, 0.30), Vector3(1, -0.6, 0), Vector3(-0.8, 0, 0.6), Vector3(-0.6, 0, -0.8))
 			for s in ["l", "r"]: _curl(sk, id, s, 1.0)
+
+		"Strum":
+			_lean(sk, id.spine_02, Vector3(0, 0, 1), 0.03 * w)
+			_lean(sk, id.head, Vector3(1, 0, 0), 0.16)
+			_lean(sk, id.head, Vector3(0, 1, 0), 0.22)
+			_reach(sk, id, "l", hips + Vector3(0.44, 0.36, 0.24), Vector3(0.5, -1, -0.1), Vector3(-0.35, 0.5, 0.5), Vector3(-0.3, 0.4, -0.8))
+			_curl(sk, id, "l", 0.75)
+			_reach(sk, id, "r", hips + Vector3(-0.10, 0.17 + 0.055 * sin(u * TAU * 3.0), 0.30), Vector3(-1, -0.2, -0.2), Vector3(0.95, -0.25, 0.1), Vector3(0, -0.2, -1))
+			_curl(sk, id, "r", 0.55)
+		"Lead":
+			_reach(sk, id, "r", hips + Vector3(-0.20, 0.16 + 0.012 * w, 0.30), Vector3(-0.4, -1, -0.3), Vector3(0.1, -0.1, 1), Vector3(0.9, 0, 0))
+			_curl(sk, id, "r", 1.0)
+		"Carry":
+			_lean(sk, id.spine_02, Vector3(1, 0, 0), -0.05)
+			for s in ["l", "r"]:
+				var x := 1.0 if s == "l" else -1.0
+				_reach(sk, id, s, hips + Vector3(x * 0.20, 0.17, 0.27), Vector3(x * 0.7, -1, -0.3), Vector3(-x * 0.2, 0.0, 1), Vector3(-x * 0.7, 0.7, 0))
+				_curl(sk, id, s, 0.35)
+		"Water":
+			for b in ["spine_01", "spine_02"]: _lean(sk, id[b], Vector3(1, 0, 0), 0.09)
+			_lean(sk, id.head, Vector3(1, 0, 0), 0.20)
+			_reach(sk, id, "r", hips + Vector3(-0.10 + 0.06 * w, 0.10, 0.40), Vector3(-0.6, -0.8, -0.3), Vector3(0.1, -0.2, 1), Vector3(0.9, -0.2, 0))
+			_curl(sk, id, "r", 1.0)
+		"Phone":
+			_lean(sk, id.head, Vector3(1, 0, 0), 0.32)
+			_lean(sk, id.neck_01, Vector3(1, 0, 0), 0.12)
+			_reach(sk, id, "l", hips + Vector3(0.07, 0.36, 0.30), Vector3(0.5, -1, 0), Vector3(-0.25, 0.85, 0.35), Vector3(-0.2, 0.35, -0.9))
+			_curl(sk, id, "l", 0.45)
 
 func _lean(sk: Skeleton3D, i: int, axis: Vector3, much: float) -> void:
 	_turn(sk, i, Quaternion(axis, much) * sk.get_bone_global_pose(i).basis.orthonormalized().get_rotation_quaternion())

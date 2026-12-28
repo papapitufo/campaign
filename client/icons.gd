@@ -5,7 +5,7 @@ var made := {} # loot number -> Texture2D
 
 func _ready() -> void:
 	for g in Rules.GUNS.size(): _shoot(g, Avatar.gun_model(g), Vector2i(256, 112), true)
-	for t in [Rules.BALM, Rules.KIT, Rules.FRAGS, Rules.SMOKES, Rules.SKIPS, Rules.KETTLES]: _shoot(t, Loot.model(t), Vector2i(128, 128), false)
+	for t in [Rules.BALM, Rules.KIT, Rules.FRAGS, Rules.SMOKES, Rules.SKIPS, Rules.KETTLES, Rules.GOLD]: _shoot(t, Loot.model(t), Vector2i(128, 128), false)
 
 func _shoot(id: int, model: Node3D, size: Vector2i, side: bool) -> void:
 	var vp := SubViewport.new()

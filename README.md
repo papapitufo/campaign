@@ -38,9 +38,15 @@ Ammunition, repair cells, armour, canisters and attachments are picked up by wal
 
 **Beaten robots** leave all their weapons and supplies, at least one repair cell, and a salvage core under a golden light: ammunition for every gun and +25 armour.
 
+**Special deliveries:** three times a match (1:10, 3:25 and 5:30) a doorbell rings and a cargo drone drops a crate inside the next circle: a gun with everything on it, repairs, and the golden plating (armour to 150, and everybody sees you shine). A gold diamond marks it on the map, the compass and in the street. Do not stand underneath. When and where follow from the seed (`shared/parcels.gd`), so nothing is sent; looks in `client/parcel_look.gd`. Stills: `Godot --path . res://tests/parcel.tscn -- shots=<dir>`.
+
+**Match length:** ten minutes at most, in six stages (`shared/zone.gd`); against bots it is usually over in five to nine. Bots loot first and pick fights from further off as the match goes on; one that gets nowhere indoors feels its way to a door (`Bot._way_out`).
+
+**Your record and paints:** matches, wins, robots beaten and damage are kept on this computer (`user://record.cfg`, `client/record.gd`) and earn eight paints beyond the six free ones (`Avatar.PAINTS`). Looks only. Leaving a match early does not count, nor does the autopilot. Test: `Godot --headless --path . -s res://tests/record.gd`.
+
 **How it moves:** every robot has the same speeds and quick response (`GAIT` in `shared/rules.gd`). *Movement* in the menu, or M while playing, only changes how weighty the body looks: *Balanced* (default), *Heavy* or *Light*. The planted feet and the body dipping onto each step are in `client/stride.gd`. Film them side by side: `Godot --path . res://tests/runlap.tscn -- shots=<dir>`.
 
-**Falls and climbs:** what the ground suffers and how long the knees take to recover both follow the height of the fall (`Pawn.fell`, `Shots.crater`): dust under a storey, cracks from about 4 m, a wide hole from a tower. Climbing has weight: gather, jump for the edge, hang, heave, get a foot up. Film it: `Godot --path . res://tests/moves.tscn -- shots=<dir> film=1`.
+**Falls and climbs:** what the ground suffers and how long the knees take to recover both follow the height of the fall (`Pawn.fell`, `Shots.crater`): dust under a storey, cracks from about 4 m, a wide crater from a tower. The crater (`client/crater.gd`) is geometry, not a picture: slabs drawn with the ground's own material (`Scenery.surface`) heaved up round crushed gravel whose floor stays level, because feet and the server know nothing of it. It is only for the eye, stays for the match (24 at most) and stops at walls and edges. Stills: `Godot --path . res://tests/crater.tscn -- shots=<dir> map=1`; live: `auto solo handy fall map=1`. Climbing has weight: gather, jump for the edge, hang, heave, get a foot up. Film it: `Godot --path . res://tests/moves.tscn -- shots=<dir> film=1`.
 
 **Buildings of Meridian:** `shared/buildings.gd` (small houses: a shop below, flats above, `_rooms`) and `shared/places.gd` (store, diner, office, atrium, cinema, garage) decide what is solid. `client/fronts.gd` dresses the outsides in nine styles by skin number, `client/homes.gd` the insides, `client/doors.gd` hangs the doors. A shut door is solid: it stops robots, bullets and sight. X (E) opens or shuts the one in front of you, for everybody; bots open them too, and a blast nearby throws them open.
 
@@ -50,9 +56,17 @@ Ammunition, repair cells, armour, canisters and attachments are picked up by wal
 
 **Who lives here:** robots run the town, people do the work. Robots shop, commute, dine and sit about (`client/folk.gd`); humans sweep, cook, wait at table, type and push deliveries (`client/person.gd`). A small cast plays whoever is nearest (`Scenery.show_folk`). Nobody of them is armed or can be hurt; they duck when shooting starts. The people are made by `art/blender/humans.py` (MakeHuman, CC0) and move by `art/motion/people.gd`, which fits the animation library to each body and adds the work: sweeping, trays, carts, wiping, typing, cowering. Line-up: `Godot --path . res://tests/people.tscn -- shots=<dir>`.
 
+**The people one by one:** 22 of them, each with a face, build, clothes and work of their own (`WHO` at the top of `art/blender/humans.py`; who does what: `client/person.gd`). Out on the street there is a musician with listeners, dog walkers with robot dogs, couriers, builders at the roadworks and a gardener (`City._life`). Rebuilding them needs the MakeHuman system assets and community clothing packs unpacked somewhere: `Blender -b --python art/blender/humans.py -- <system assets> <packs> <out>`. Some clothes are CC BY: whoever adds one has to add it to `ASSETS.md` and `assets/credits.txt`, which the menu shows under Settings, Credits.
+
+**Trees and plants:** `City` decides where trees and big bushes stand (`greens`, `bushes`), so they are the same for everybody: trunks are solid, and bots lose sight of a robot crouched in a bush from more than 7 m. `client/plants.gd` draws them and adds flower beds, window boxes, ivy and grass, which are only for the eye. Trees are grown by `art/plants/grow.gd` with leaves from `art/plants/twigs.py`; the small plants come through `art/plants/ground.py`.
+
+**Wear and tear:** `client/grit.gd` puts adverts, sprayed names and bills on blank walls, bricks up old windows, adds pipes, rubbish and litter. The bigger things on the pavement are solid (`City._clutter`). Cracks, patches, oil, covers and puddles are in `world/shaders/city_ground.gdshader`. The pictures come from `art/city/grit.py`.
+
+**Light in Meridian:** on Balanced and Beautiful, light bounces between walls, street and shop windows (Godot's SDFGI, set up in `CityLook.light`), plus two faint lights without shadows so shade stays playable. It costs about 1 ms a frame on an M4; Fast leaves it out, and `nogi` on the command line switches it off to compare. Anything that moves has to go through `Scenery.loose`, or it leaves its glow behind.
+
 **Trains:** a subway under 5 Avenue and an elevated line over 2 Avenue, four stops each (59, 50, 42 and 34 ST), two trains a line. Stations are blue and red squares on the map. Walk in while the doors are open, walk about on board, shoot through the windows, land on the roof of the elevated ones. They stop for nobody on the tracks; between the two tracks is safe. `shared/rail.gd` works out where each train is from the match clock alone, so nothing is sent; a robot aboard is carried by the clock of its own input, which keeps prediction exact. Looks: `client/rail_look.gd`; sounds: `art/sound/trains.py`. Test: `Godot --headless --path . --fixed-fps 60 -s res://tests/rail.gd`.
 
-**Cars** can be driven on both maps. They smoke when badly damaged, then explode; the bodywork stops bullets but the driver can be hit through the windows. Bots do not drive.
+**Cars** can be driven on both maps, the box truck too. They smoke when badly damaged, then explode; the bodywork stops bullets but the driver can be hit through the windows. Bots do not drive.
 
 **Which monitor:** the menu has "Monitor" and "Window: Full screen / Movable". The choice is remembered.
 
@@ -79,6 +93,7 @@ Numbers to tune (guns) are in `shared/rules.gd`, wall timing in `shared/zone.gd`
 - How crowded matches are: `Godot --headless --path . --fixed-fps 60 -s res://tests/crowding.gd [-- map=1]`
 - Bot matches: `Godot --headless --path . --fixed-fps 60 -s res://tests/bot_match.gd`
 - Autopilot through gamepad events: `Godot --path . -- solo auto [drive] [handy] [fall] secs=60 [lag=100 loss=2] [shots=/dir] [bench]`
+- Any spot in Meridian: `Godot --path . res://tests/city.tscn -- shots=/dir "eye=x,y,z,tx,ty,tz;..."`
 - Hostile client: `Godot --headless --path . -- cheat port=N` against a running server
 
 `world/sample.*`, `client/character.gd`, `client/walker.gd` and most of `assets/` belong to the earlier shipwreck graphics study and are not used by the game.

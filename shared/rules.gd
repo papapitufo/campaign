@@ -1,6 +1,6 @@
 class_name Rules
 # Every number the client and server must agree on.
-const VERSION := 13
+const VERSION := 15
 const PORT := 7777
 const DT := 1.0 / 60.0
 const MAX_PLAYERS := 16
@@ -14,9 +14,10 @@ const BUTTONS := 1048575
 # Moving is the same for everybody. walk and run: m/s; off: pull away from standing, late: pull near full speed, stop: braking, all m/s2; slide: m/s
 const GAIT := {"walk": 4.5, "run": 6.9, "off": 40.0, "late": 14.0, "stop": 32.0, "slide": 8.5}
 const WEIGHTS := ["Balanced", "Heavy", "Light"] # only how the body carries it, never how fast it goes
+const PAINTS := 14 # see Avatar.PAINTS
 const SLOTS := 6 # weapons a robot can carry
 # loot numbers below 100 are guns
-enum { AMMO = 100, BALM = 101, PLATE = 102, FRAGS = 103, SMOKES = 104, SKIPS = 105, KETTLES = 106, KIT = 107, CORE = 108, FIT = 110 } # FIT + n is attachment n
+enum { AMMO = 100, BALM = 101, PLATE = 102, FRAGS = 103, SMOKES = 104, SKIPS = 105, KETTLES = 106, KIT = 107, CORE = 108, GOLD = 109, FIT = 110 } # FIT + n is attachment n
 enum { SCOPE = 1, GRIP = 2, LONGMAG = 4, QUIET = 8 } # attachment bits
 const FITS := ["4x scope", "Steady grip", "Long magazine", "Silencer"]
 # dmg, rounds per minute, magazine, spare ammo, reload s, hip spread deg, aim spread deg, pellets, automatic, recoil deg, falloff start m,
@@ -75,7 +76,7 @@ static func loot_name(t: int) -> String:
 	if t < 100: return GUNS[t].name + ("  (%dx scope)" % int(GUNS[t].scope[0]) if GUNS[t].has("scope") else "")
 	if t >= FIT: return FITS[t - FIT]
 	if t >= FRAGS and t < FRAGS + 4: return BOMBS[t - FRAGS].name + (": " + BOMBS[t - FRAGS].hint if BOMBS[t - FRAGS].hint != "" else "")
-	return {AMMO: "Ammunition", BALM: "Repair cell  +%d health" % int(CELL), KIT: "Repair kit  full health", PLATE: "Armour  +50", CORE: "Salvage core"}.get(t, "")
+	return {AMMO: "Ammunition", BALM: "Repair cell  +%d health" % int(CELL), KIT: "Repair kit  full health", PLATE: "Armour  +50", CORE: "Salvage core", GOLD: "Golden plating  armour to 150"}.get(t, "")
 
 # One step of a thrown canister: position and velocity after dt, bouncing off the world, and whether it went off on contact.
 static func lob(p: Pawn, at: Vector3, vel: Vector3, dt: float, kind: int) -> Array:

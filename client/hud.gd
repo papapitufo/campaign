@@ -8,6 +8,7 @@ var lens := ColorRect.new()
 var feed: Array = [] # [text, time left]
 var marker := 0.0
 var marker_head := false
+var marker_stopped := false # by a shield
 var hurt := 0.0
 var hurt_from := Vector3.ZERO
 var banner := ""
@@ -267,9 +268,10 @@ func _draw() -> void:
 			draw_line(mid + d * gap, mid + d * (gap + 9), c, 2)
 		draw_circle(mid, 1.7, c)
 	if marker > 0:
-		var c := Color(1, 0.35, 0.2, marker) if marker_head else Color(1, 1, 1, marker)
+		var c := Color(SEA, marker) if marker_stopped else Color(1, 0.35, 0.2, marker) if marker_head else Color(1, 1, 1, marker)
 		var grow := 10.0 + (1.0 - marker) * 5.0
 		for d in [Vector2(1, 1), Vector2(-1, 1), Vector2(1, -1), Vector2(-1, -1)]: draw_line(mid + d * grow, mid + d * (grow + 10), c, 3)
+		if marker_stopped: draw_arc(mid, grow + 12, PI * 1.15, PI * 1.85, 14, c, 4, true) # it hit a shield
 	if g.controls.wheel:
 		_wheel(o)
 		return
@@ -282,7 +284,7 @@ func _draw() -> void:
 		_dash(o)
 		tip = "[%s]  Get out" % ("X" if pad else "E") if absf(g.arena.cars.list[g.pawn.car].speed) < 6.0 else ""
 	elif g.pawn.gliding: tip = "[Left stick] turn   [Right stick] down to dive, up to float" if pad else "[A] [D] turn   look down to dive, up to float"
-	elif g.controls.winding >= 0: tip = "%s%s   Release to throw   [%s] put away" % [Rules.BOMBS[g.controls.winding].name, ": " + Rules.BOMBS[g.controls.winding].hint if Rules.BOMBS[g.controls.winding].hint != "" else "", "B" if pad else "C"]
+	elif g.controls.winding >= 0: tip = "%s%s   %d m   Release to %s   [%s] put away" % [Rules.BOMBS[g.controls.winding].name, ": " + Rules.BOMBS[g.controls.winding].hint if Rules.BOMBS[g.controls.winding].hint != "" else "", roundi(g.arc.far), "fire" if g.controls.winding == Rules.RACK else "throw", "B" if pad else "C"]
 	elif g.near_door >= 0: tip = "[%s]  %s" % ["X" if pad else "E", "Open the door" if g.arena.doors[g.near_door].state == 0 else "Close the door"]
 	elif g.near_gun > 0 and g.loot.has(g.near_gun): tip = "[%s]  %s" % ["X" if pad else "E", _take_text(o, g.loot[g.near_gun].type)]
 	elif g.near_car >= 0: tip = "[%s]  Drive the %s" % ["X" if pad else "E", Cars.KINDS[g.arena.cars.list[g.near_car].kind].name]
@@ -292,6 +294,8 @@ func _draw() -> void:
 	elif o.hp < 75 and o.heal_left <= 0 and not g.cure.is_empty():
 		tip = "No repair cells left. Follow the green cross, %d m" % roundi(g.cure.far)
 		tint = LEAF
+	elif not g.controls.guarded and g.now > 0: tip = "Hold [%s]  Shield" % ("LB" if pad else "Ctrl")
+	elif not g.controls.racked and o.bomb == Rules.RACK and o.bombs[Rules.RACK] > 0: tip = "Hold [%s]  Rockets from your back" % ("RB" if pad else "G")
 	elif g.can_climb != "": tip = "[%s]  %s" % ["A" if pad else "Space", g.can_climb]
 	_prompt(Vector2(mid.x, size.y - 150 if g.pawn.car < 0 else size.y - 226), tip, tint)
 
@@ -319,6 +323,10 @@ func _life(o: Dictionary) -> void:
 	var x := 78.0
 	_bar(at + Vector2(x, 0), 330, 18, o.hp / 100.0, c, was_hp / 100.0)
 	_bar(at + Vector2(x + 5, -13), 330, 8, o.armor / 100.0, SEA)
+	var up: bool = g.pawn.guarding
+	var steel := Color(0.72, 0.78, 0.84) if o.shield > Rules.SHIELD * 0.3 else HOT
+	_bar(at + Vector2(x - 3, 25), 330, 7, o.shield / Rules.SHIELD, Color(steel, 1.0 if up else 0.65))
+	text(at + Vector2(x + 348, 33), "SHIELD" if o.shield > 0 else "SHIELD BROKEN", 15, Color(steel, 1.0 if up else 0.65))
 	if o.armor > 100.0: _bar(at + Vector2(x + 5, -13), 330, 8, 1.0, GOLD)
 	if o.armor > 0: text(at + Vector2(x + 348, -4), "%d" % ceili(o.armor), 18, GOLD if o.armor > 100.0 else SEA)
 	if o.heal_left > 0:
@@ -370,11 +378,11 @@ func _arms(o: Dictionary) -> void:
 		text(Vector2(x, y + 2), str(k + 1), 13, Color(INK, 0.6))
 	y -= 66
 	x = right
-	for k in range(3, -1, -1):
+	for k in range(o.bombs.size() - 1, -1, -1):
 		if o.bombs[k] == 0: continue
 		x -= 62
 		var on: bool = k == o.bomb
-		_pic(Rules.FRAGS + k, Rect2(x, y, 42, 42), Color(1, 1, 1, 1.0 if on else 0.5))
+		_pic(Rules.bomb_loot(k), Rect2(x, y, 42, 42), Color(1, 1, 1, 1.0 if on else 0.5))
 		text(Vector2(x + 38, y + 38), str(o.bombs[k]), 20, GOLD if on else Color(INK, 0.65), HORIZONTAL_ALIGNMENT_LEFT, -1, true)
 
 # Names over things lying close by, and a cross over the nearest repair item when it is needed

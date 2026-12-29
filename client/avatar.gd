@@ -50,6 +50,25 @@ var brace := 0.0 # leans into a long burst
 var bracing := 0.0
 var jar := Vector3.ZERO # knocked about by a hit: a turn of the chest, and how fast it turns
 var jar_v := Vector3.ZERO
+var nod := Vector3.ZERO # the head on its own, when that is what was hit
+var nod_v := Vector3.ZERO
+var shoved := Vector3.ZERO # the whole body pushed off its line (metres), feet planted
+var shoved_v := Vector3.ZERO
+var dents: Array = [] # [mark, heat]
+const DENTS := 14
+static var solid := {} # mesh -> TriangleMesh, to find where on the plating a round lands
+static var dent_skin: ShaderMaterial
+var rack: Node3D # the rockets in the back
+var lids: Array[Node3D] = []
+var rack_out := 0.0
+var rack_for := 0.0 # stays out this long
+var guard: Node3D # the shield, and its wings
+var wings: Array[Node3D] = []
+var folded: Node3D # the same thing packed away on the forearm
+var guarding := false
+var guard_out := 0.0
+var gliding_now := false
+var guard_give := Vector2.ZERO # pushed back by what it stops
 var heat := 0.0 # of the barrel, see Shots
 var clock := 0.0
 var run := 0.0
@@ -76,6 +95,13 @@ static func prepare(_host: Node) -> void:
 			var n := String(mi.name)
 			meshes[n if n.contains("_g") else n.insert(3, q.name + "_")] = mi.mesh
 		src.free()
+	dent_skin = ShaderMaterial.new()
+	dent_skin.shader = load("res://world/shaders/dent.gdshader")
+	for q in BODIES: for n in ["pelvis", "chest", "head", "thigh_l", "shin_l", "arm_l", "fore_l", "thigh_r", "shin_r", "arm_r", "fore_r"]: _solid(meshes.get("L1_%s_%s" % [q.name, n]))
+
+static func _solid(m: Mesh) -> TriangleMesh:
+	if m != null and not solid.has(m): solid[m] = m.generate_triangle_mesh()
+	return solid.get(m)
 
 # One moving part in all its detail levels. Close up, the middle level casts the shadow.
 static func _part(to: Node3D, id: String, body: Color, trim: Color, lods := true) -> void:
@@ -154,6 +180,7 @@ func setup(look: int, id := 0, livery := -1, soldier := true) -> void:
 		return
 	_number(part.chest, id, body.tag - CHEST, PI, body.tag_size)
 	_number(part.chest, id, Vector3(-0.10 * [1.0, 0.80, 1.28][kind], 0.343, [0.215, 0.165, 0.275][kind] + 0.0955), 0.0, 0.062, true)
+	_gadgetry()
 	rig.add_child(mount)
 	for g in Rules.GUNS.size():
 		var m := Node3D.new()
@@ -214,6 +241,65 @@ func _outfit(soldier: bool) -> void:
 		mi.visibility_range_end = 160.0
 		(part[q[0]] as Node3D).add_child(mi)
 
+# What folds out of a robot: rockets from the back, a shield from the left arm
+func _gadgetry() -> void:
+	var w: float = [1.0, 0.80, 1.28][kind]
+	var back: float = [0.215, 0.165, 0.275][kind]
+	var b := Kit.block
+	var plate := func(to: Node3D, key: String, bits: Array) -> MeshInstance3D:
+		var mi := MeshInstance3D.new()
+		mi.mesh = _forge("gear_%d_%s" % [kind, key], bits)
+		mi.material_override = skin
+		mi.set_instance_shader_parameter("paint", paint)
+		mi.set_instance_shader_parameter("accent", accent)
+		mi.visibility_range_end = 160.0
+		to.add_child(mi)
+		return mi
+	rack = Node3D.new()
+	part.chest.add_child(rack)
+	var box := [[b.call(Vector3(0.31 * w, 0.22, 0.145), 0.018), 0, Vector3.ZERO], [b.call(Vector3(0.325 * w, 0.03, 0.155), 0.008), 1, Vector3(0, 0.05, 0)], [b.call(Vector3(0.10, 0.20, 0.06), 0.01), 3, Vector3(0, -0.19, 0)]]
+	for i in 4:
+		var x := (i - 1.5) * 0.072 * w
+		box.append([Kit.tube(0.030 * w, 0.030 * w, 0.012, 16), 2, Vector3(x, 0.112, 0)])
+		box.append([Kit.tube(0.024 * w, 0.024 * w, 0.014, 16), 5, Vector3(x, 0.114, 0)])
+		box.append([Kit.tube(0.004, 0.019 * w, 0.030, 12), 10, Vector3(x, 0.126, 0)])
+	plate.call(rack, "rack", box)
+	rack.visible = false
+	for s in [-1.0, 1.0]: # the top of the pack opens like a cupboard
+		var lid := Node3D.new()
+		part.chest.add_child(lid)
+		lid.position = Vector3(s * 0.185 * w, 0.462, back)
+		plate.call(lid, "lid%d" % s, [[b.call(Vector3(0.182 * w, 0.016, 0.158), 0.006), 1, Vector3(-s * 0.092 * w, 0.004, 0)]])
+		lids.append(lid)
+	guard = Node3D.new()
+	rig.add_child(guard)
+	plate.call(guard, "guard", [[b.call(Vector3(0.44, 0.80, 0.030), 0.012), 0, Vector3(0, -0.02, 0)], [b.call(Vector3(0.40, 0.34, 0.030), 0.012), 0, Vector3(0, 0.47, 0.012), Vector3(6, 0, 0)], [b.call(Vector3(0.40, 0.045, 0.012), 0.004), 1, Vector3(0, 0.335, -0.018)],
+		[b.call(Vector3(0.26, 0.050, 0.036), 0.006), 6, Vector3(0, 0.50, 0.010), Vector3(6, 0, 0)], [b.call(Vector3(0.30, 0.09, 0.020), 0.008), 2, Vector3(0, -0.33, -0.016)], [b.call(Vector3(0.05, 0.60, 0.014), 0.005), 2, Vector3(0, -0.02, -0.018)], [b.call(Vector3(0.10, 0.16, 0.05), 0.012), 3, Vector3(0, 0.09, 0.035)], [b.call(Vector3(0.12, 0.018, 0.012), 0.004), 11, Vector3(0, 0.27, -0.020)]])
+	for s in [-1.0, 1.0]:
+		var wing := Node3D.new()
+		guard.add_child(wing)
+		wing.position = Vector3(s * 0.222, 0, 0)
+		plate.call(wing, "wing%d" % s, [[b.call(Vector3(0.31, 0.74, 0.024), 0.010), 0, Vector3(s * 0.155, -0.03, 0)], [b.call(Vector3(0.27, 0.26, 0.024), 0.010), 0, Vector3(s * 0.135, 0.44, 0.012), Vector3(6, 0, 0)], [b.call(Vector3(0.026, 0.66, 0.034), 0.006), 1, Vector3(s * 0.296, -0.03, 0)], [b.call(Vector3(0.020, 0.10, 0.030), 0.005), 11, Vector3(s * 0.262, 0.42, 0.016)], [Kit.tube(0.014, 0.014, 0.62, 10), 3, Vector3(0, -0.02, 0.004)]])
+		wings.append(wing)
+	guard.visible = false
+	folded = Node3D.new()
+	part.fore_l.add_child(folded)
+	plate.call(folded, "folded", [[b.call(Vector3(0.036, 0.25, 0.150), 0.010), 0, Vector3(-0.082 * lerpf(w, 1.0, 0.4), -0.15, 0)], [b.call(Vector3(0.020, 0.23, 0.130), 0.008), 2, Vector3(-0.106 * lerpf(w, 1.0, 0.4), -0.15, 0)], [b.call(Vector3(0.016, 0.21, 0.030), 0.005), 1, Vector3(-0.117 * lerpf(w, 1.0, 0.4), -0.15, 0)]])
+
+func _gadgets(gliding: bool, alive: bool, dt: float) -> void:
+	gliding_now = gliding
+	if rack == null: return
+	rack_for = maxf(0.0, rack_for - dt)
+	rack_out = move_toward(rack_out, 1.0 if rack_for > 0 and alive and not gliding else 0.0, dt * (7.0 if rack_for > 0 else 3.0))
+	var back: float = [0.215, 0.165, 0.275][kind]
+	var up := smoothstep(0.25, 1.0, rack_out)
+	rack.visible = rack_out > 0.05
+	rack.transform = Transform3D(Basis(Vector3.RIGHT, -0.95 * smoothstep(0.55, 1.0, rack_out)), Vector3(0, lerpf(0.30, 0.70, up), back))
+	for i in 2: lids[i].rotation.z = [1.0, -1.0][i] * 2.0 * smoothstep(0.0, 0.4, rack_out)
+	guard_out = move_toward(guard_out, 1.0 if guarding and alive else 0.0, dt * 6.5)
+	guard.visible = guard_out > 0.05
+	folded.visible = not guard.visible
+
 func _number(to: Node3D, id: int, at: Vector3, turn: float, size: float, on_band := false) -> void:
 	var t := TextMesh.new()
 	t.text = "%02d" % (posmod(id, 100))
@@ -241,10 +327,61 @@ func magnify(m: float) -> void:
 static func shove(gun: Dictionary) -> float: return clampf(sqrt(gun.kick / 4.0), 0.0, 1.0)
 
 # Hit by a round flying along dir: the chest jerks away from it
-func struck(dir: Vector3, hard: float) -> void:
-	var local := global_basis.orthonormalized().inverse() * dir
-	jar_v += (Vector3.UP.cross(local) + Vector3.UP * randf_range(-0.5, 0.5)) * (1.6 + 4.0 * hard) / sqrt(body.weight)
-	jar_v = jar_v.limit_length(7.0)
+# at: about where. Returns [where on the plating, which way that faces], or nothing if it only grazed the outline.
+func struck(dir: Vector3, hard: float, at := Vector3.INF) -> Array:
+	var turn := global_basis.orthonormalized().inverse()
+	var local := turn * dir
+	var arm := turn * (at - global_position) if at.is_finite() else Vector3(randf_range(-0.2, 0.2), 1.2, 0.0) # where it catches the body
+	var side := clampf(arm.x * 3.5, -1.0, 1.0)
+	var give := 1.0 / sqrt(body.weight)
+	var much := (1.5 + 3.8 * hard) * give
+	jar_v = (jar_v + (Vector3.UP.cross(local) * clampf((arm.y - 0.5) * 1.2, 0.15, 1.0) + Vector3.UP * (-side * local.z * 0.9 + randf_range(-0.15, 0.15))) * much).limit_length(7.0)
+	if arm.y > 1.38: nod_v = (nod_v + (Vector3.UP.cross(local) + Vector3.UP * randf_range(-0.6, 0.6)) * (3.0 + 5.0 * hard) * give).limit_length(9.0)
+	shoved_v = (shoved_v + (Vector3(local.x, 0, local.z) * (0.30 + 0.75 * hard) + Vector3.DOWN * (0.25 + 0.45 * hard) * (1.0 if arm.y < 0.8 else 0.35)) * give).limit_length(1.5)
+	gun_side.y += side * (0.5 + 1.2 * hard) * give + randf_range(-0.25, 0.25)
+	gun_up.y += (0.35 + 0.9 * hard) * give
+	return _dent(at, dir, hard) if at.is_finite() else []
+
+# The shield takes a knock
+func parried(hard: float) -> void:
+	guard_give.y += 0.5 + 1.3 * hard
+	rock.y += 0.25 + 0.8 * hard
+
+func _dent(at: Vector3, dir: Vector3, hard: float) -> Array:
+	var best: Array = []
+	var near := INF
+	var from := at - dir * 0.7
+	var to := at + dir * 1.0
+	var plates: Array = []
+	if guard_out > 0.6: for n in [guard] + wings: plates.append(n.get_child(0))
+	else: for n in part: for c in (part[n] as Node3D).get_children(): if c is MeshInstance3D and c.get_meta("lod", -1) == 1: plates.append(c)
+	for mi: MeshInstance3D in plates:
+		var tm := _solid(mi.mesh)
+		if tm == null: continue
+		var into := mi.global_transform.affine_inverse()
+		var hit: Dictionary = tm.intersect_segment(into * from, into * to)
+		if hit.is_empty(): continue
+		var p: Vector3 = mi.global_transform * (hit.position as Vector3)
+		if p.distance_squared_to(from) >= near: continue
+		near = p.distance_squared_to(from)
+		var n: Vector3 = ((mi.global_basis.inverse().transposed()) * (hit.normal as Vector3)).normalized()
+		best = [p, n if n.dot(dir) < 0.0 else -n, mi]
+	if best.is_empty(): return []
+	var q := MeshInstance3D.new()
+	var card := QuadMesh.new()
+	card.size = Vector2.ONE * (randf_range(0.045, 0.060) + 0.055 * hard)
+	q.mesh = card
+	q.material_override = dent_skin
+	q.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	q.visibility_range_end = 45.0
+	q.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+	q.set_instance_shader_parameter("seed", randf() * 40.0)
+	(best[2] as Node3D).get_parent().add_child(q)
+	var up := Vector3.UP if absf(best[1].y) < 0.9 else Vector3.RIGHT
+	q.global_transform = Transform3D(Basis.looking_at(-best[1], up), best[0] + best[1] * 0.006)
+	dents.append([q, 1.0])
+	if dents.size() > DENTS: dents.pop_front()[0].queue_free()
+	return best
 
 static func _spring(q: Vector2, stiff: float, damp: float, dt: float) -> Vector2:
 	for i in 3:
@@ -361,6 +498,16 @@ func show_state(vel: Vector3, facing: float, tilt: float, grounded: bool, glidin
 	for i in 3:
 		jar_v += (-jar * 260.0 - jar_v * 15.0) * dt / 3.0
 		jar += jar_v * dt / 3.0
+		nod_v += (-nod * 230.0 - nod_v * 14.0) * dt / 3.0
+		nod += nod_v * dt / 3.0
+		shoved_v += (-shoved * 190.0 - shoved_v * 17.0) * dt / 3.0
+		shoved += shoved_v * dt / 3.0
+	guard_give = _spring(guard_give, 380.0, 22.0, dt)
+	for d in dents:
+		if d[1] <= 0.0: continue
+		d[1] = maxf(0.0, d[1] - dt * 1.3)
+		d[0].set_instance_shader_parameter("heat", d[1])
+	_gadgets(gliding, alive, dt)
 	brace = move_toward(brace, bracing if hot > 1.1 and alive else 0.0, dt * (7.0 if hot > 1.1 else 2.5))
 	heat = maxf(0.0, heat - dt * 0.35)
 	hot = maxf(0, hot - dt)
@@ -483,6 +630,7 @@ func show_state(vel: Vector3, facing: float, tilt: float, grounded: bool, glidin
 		pelvis_turn = Basis(Quaternion(pelvis_turn.orthonormalized()).slerp(Quaternion(hip_bones), trudge * lerpf(0.65, 1.0, bulk) * (1.0 - 0.75 * amble)))
 	if alive and sit <= 0.0: # recoil goes through the hips into the legs; feet stay where they are
 		hips += Vector3(0, -0.05 * brace - 0.16 * maxf(rock.x, 0.0), 0.42 * rock.x - 0.02 * brace) * ready_amt
+	if alive and sit <= 0.0 and busy <= 0.0: hips += shoved + Vector3(0, -0.10 * (1.0 - low_amt), 0.02) * smoothstep(0.0, 1.0, guard_out) # down behind the shield
 	if sit > 0: pelvis_turn = Basis(Vector3.RIGHT, 0.12)
 	pelvis_turn = tip * pelvis_turn * Basis(Vector3.RIGHT, -knees * 0.35)
 	hips = tip * hips
@@ -501,6 +649,7 @@ func show_state(vel: Vector3, facing: float, tilt: float, grounded: bool, glidin
 		var heave := Quaternion(Basis.from_euler(Vector3(gait.bow.x * (1.0 - 0.6 * amble) - 0.10 * lean, 0, gait.side * -(0.030 + 0.040 * bulk) * smoothstep(0.5, 4.0, pace) * (1.0 - hold * 0.6))))
 		trunk = trunk.slerp(trunk * heave, trudge)
 	trunk = trunk * Quaternion(Vector3.UP, -1.0 * rock.x) * Quaternion(Vector3.RIGHT, 0.85 * rock.x - 0.13 * brace) # right shoulder driven back, chest after it
+	if guard_out > 0.0 and alive: trunk = trunk * Quaternion(Vector3.RIGHT, -0.22 * guard_out)
 	if sit > 0: trunk = Quaternion(Vector3.RIGHT, -0.04)
 	if jar.length() > 0.002: trunk = Quaternion(jar.normalized(), minf(jar.length(), 0.6)) * trunk
 	if gliding: trunk = trunk.slerp(Quaternion(Vector3.RIGHT, -0.40), air)
@@ -514,6 +663,7 @@ func show_state(vel: Vector3, facing: float, tilt: float, grounded: bool, glidin
 	var gaze := Quaternion(pose.turn[Motion.HEAD]).slerp(Quaternion.IDENTITY, 0.65 if armed else 0.25) * Quaternion(Vector3.RIGHT, clampf(tilt, -0.7, 0.7) * 0.85 - knees * 0.7 * squat(land_t / land_len * 1.35))
 	gaze = gaze * Quaternion(Vector3.RIGHT, 0.45 * rock.x - 0.05 * brace)
 	if jar.length() > 0.002: gaze = Quaternion(jar.normalized(), minf(jar.length() * 1.3, 0.7)) * gaze
+	if nod.length() > 0.002: gaze = Quaternion(nod.normalized(), minf(nod.length(), 0.6)) * gaze
 	if not alive: gaze = pose.turn[Motion.HEAD]
 	part.head.transform = Transform3D(Basis(gaze), neck)
 	# --- legs
@@ -609,6 +759,11 @@ func show_state(vel: Vector3, facing: float, tilt: float, grounded: bool, glidin
 		aim.origin.y += gait.tote.x * 0.10 * trudge
 	mount.transform = hang.interpolate_with(aim, ready_amt).interpolate_with(carry, lean)
 	if slam > 0.0: mount.transform = mount.transform.interpolate_with(Transform3D(Basis.from_euler(Vector3(-0.2, -0.9, -0.3)), chest * (Vector3(0.52, 1.10, -0.10) - CHEST)), minf(slam, 1.0))
+	var cover := smoothstep(0.0, 1.0, guard_out) if guard and alive else 0.0
+	if cover > 0.0: # gun up out of the way beside it, both knees soft
+		mount.transform = mount.transform.interpolate_with(Transform3D(Basis.from_euler(Vector3(1.05, -0.10, -0.12)), hips + Vector3(0.30, 0.20, -0.16)), cover)
+		guard.transform = Transform3D(Basis(Vector3.RIGHT, clampf(tilt, -0.5, 0.5) * 0.5 - 0.05 + guard_give.x * 1.6), hips + Vector3(-0.03, 0.17, -0.58 - 0.07 * float(kind == 2) + guard_give.x * 0.9)) * Transform3D(Basis.from_scale(Vector3(lerpf(0.35, 1.0, cover), lerpf(0.30, 1.0, cover), 1.0)), Vector3.ZERO)
+		for i in 2: wings[i].rotation.y = [1.0, -1.0][i] * lerpf(2.9, 0.42, smoothstep(0.35, 1.0, guard_out))
 	mount.visible = armed and doing == 0
 	var free_l := 1.0 if not armed else (lean if pump else 0.0) # how far each arm swings freely
 	var free_r := 1.0 if not armed else 0.0
@@ -618,6 +773,7 @@ func show_state(vel: Vector3, facing: float, tilt: float, grounded: bool, glidin
 	if gliding:
 		left = left.interpolate_with(Transform3D(Basis(Vector3.BACK, -PI * 0.92), chest * (Vector3(-0.50, 2.08, -0.08) - CHEST)), air)
 		right = right.interpolate_with(Transform3D(Basis(Vector3.BACK, PI * 0.92), chest * (Vector3(0.50, 2.08, -0.08) - CHEST)), air)
+	if cover > 0.0: left = left.interpolate_with(Transform3D(Basis(Vector3.RIGHT, PI / 2), hips + Vector3(-0.03, 0.26, -0.47 - 0.07 * float(kind == 2) + guard_give.x * 0.9)), cover)
 	if slam > 0.0: left = left.interpolate_with(Transform3D(Basis(Vector3.RIGHT, 0.25), Vector3(-0.26, 0.10, -0.44)), minf(slam * 1.2, 1.0)) # one hand on the ground
 	if busy > 0: # hands on the edge, or one over the other up a ladder
 		for i in 2:

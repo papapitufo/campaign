@@ -28,6 +28,10 @@ var toss := 0.0 # winding up a throw
 var path: Array[Vector3] = []
 var path_for := Vector3.INF
 var heard := -1.0 # the last delivery it made up its mind about
+var was_hp := 100.0
+var shelter := 0.0 # keeps the shield up this long
+var rest := 0.0 # and does not raise it again before this
+var with_rack := false # what it is winding up is rockets
 var knock := 0.0 # until it may use a door again
 
 func _init(server: Node, pawn: Pawn, sd: int) -> void:
@@ -100,7 +104,12 @@ func _think() -> void:
 		last_seen = foe.position
 		chase = 5.0
 		if cover == Vector3.INF and rng.randf() < lerpf(0.25, 0.9, skill) and (me.hp < 45 or (me.reload_left > 0.8 and best < 40)): _find_cover()
-		if toss <= 0 and (me.bombs[0] > 0 or me.bombs[2] > 0) and best > 9.0 and best < (34.0 if me.bombs[2] > 0 else 18.0) and me.cool <= 0 and rng.randf() < 0.10 + 0.15 * skill: toss = 0.9
+		if toss <= 0 and (me.bombs[0] > 0 or me.bombs[2] > 0) and best > 9.0 and best < (34.0 if me.bombs[2] > 0 else 18.0) and me.cool <= 0 and rng.randf() < 0.10 + 0.15 * skill:
+			toss = 0.9
+			with_rack = false
+		elif toss <= 0 and me.bombs[Rules.RACK] > 0 and best > 18.0 and me.cool <= 0 and rng.randf() < 0.06 + 0.12 * skill and me.ray(me.eye(), me.eye() + Vector3(0, 9, 0) + Rules.forward(yaw, 0) * 9.0).is_empty(): # only under an open sky
+			toss = 1.1
+			with_rack = true
 	elif chase > 0 and last_seen != Vector3.INF and not hurry and me.hp > 50 and rng.randf() < 0.5: goal = last_seen
 	var st: Array = sv.zone.status(sv.time)
 	var safe: Vector3 = sv.zone.next_ring(sv.time)
@@ -210,6 +219,12 @@ func input(dt: float) -> PackedFloat32Array:
 	cover_for -= dt
 	if cover_for <= 0: cover = Vector3.INF
 	toss = maxf(0, toss - dt)
+	shelter = maxf(0, shelter - dt)
+	rest = maxf(0, rest - dt)
+	if me.hp < was_hp - 1.0 and foe != null and rest <= 0 and me.shield > 50 and rng.randf() < 0.10 + 0.45 * skill: # that hurt
+		shelter = rng.randf_range(0.7, 1.7)
+		rest = shelter + rng.randf_range(3.0, 7.0)
+	was_hp = me.hp
 	if foe != null and foe.alive and not me.gliding:
 		seen_for += dt
 		var d := me.eye().distance_to(foe.eye())
@@ -235,13 +250,14 @@ func input(dt: float) -> PackedFloat32Array:
 		var react := lerpf(1.0, 0.3, skill) + (0.6 if far else 0.0)
 		fire_gate -= dt
 		if toss > 0:
-			var kind := 0 if me.bombs[0] > 0 and d < 18.0 else 2
+			var kind := Rules.RACK if with_rack else (0 if me.bombs[0] > 0 and d < 18.0 else 2)
 			b |= Rules.BOMB * (kind + 1)
 			var quick: float = Rules.BOMBS[kind].speed
 			want_p = 0.5 * asin(clampf(15.0 * d / (quick * quick), 0, 1)) - 0.22
-			if absf(pitch - want_p) < 0.08 and absf(angle_difference(yaw, want)) < 0.12:
+			if absf(pitch - want_p) < (0.02 if with_rack else 0.08) and absf(angle_difference(yaw, want)) < (0.03 if with_rack else 0.12):
 				b |= Rules.FRAG
 				toss = 0.0
+		elif shelter > 0: b |= Rules.GUARD
 		elif seen_for > react and absf(angle_difference(yaw, want)) < (0.03 if far else 0.10) and fire_gate <= 0:
 			b |= Rules.FIRE
 			if not gun.auto: fire_gate = 60.0 / gun.rpm + rng.randf_range(0.08, 0.35)

@@ -42,11 +42,11 @@ func _run() -> void:
 	a.hp = 20; a.balms = 2; a.kits = 1; await press(Rules.HEAL); await steps(250); ok("badly hurt: the kit, to full", a.hp == 100 and a.kits == 0 and a.balms == 2)
 	a.hp = 40; await press(Rules.HEAL); await steps(140); ok("a cell gives 45", a.hp == 85 and a.balms == 1)
 	# canisters
-	for k in 4:
-		a.bombs[k] = 1; a.bomb = k; a.position = open; a.velocity = Vector3.ZERO; h.yaw = 0; h.pitch = 0.25; await steps(5)
+	for k in 5:
+		a.bombs = [0, 0, 0, 0, 0]; a.bombs[k] = 1; a.bomb = k; a.position = open; a.velocity = Vector3.ZERO; h.yaw = 0; h.pitch = 0.25; await steps(5)
 		var from := a.position; h.b = Rules.FRAG; await steps(1); h.b = 0
 		var last := Vector3.INF; var t := 0
-		while sv.cans.size() > 0 and t < 600: last = sv.cans[0][2]; await steps(1); t += 1
+		while (sv.cans.size() > 0 or sv.racks.size() > 0) and t < 600: last = sv.cans[0][2] if sv.cans.size() > 0 else last; await steps(1); t += 1
 		ok("throws a %s" % Rules.BOMBS[k].name, a.bombs[k] == 0 and last.is_finite(), "%.0f m in %.1f s" % [Vector2(last.x - from.x, last.z - from.z).length(), t / 60.0])
 		a.hp = 100
 	# two robots, one bomb each
@@ -55,6 +55,23 @@ func _run() -> void:
 		sv.cans.append([a, q[0], v.position + Vector3(q[1], 0.3, 0), Vector3.ZERO, 0.02]); await steps(4)
 		ok("%s hurts at %.0f m" % [Rules.BOMBS[q[0]].name, q[1]], v.hp < 75, "%.0f health left" % v.hp)
 		if not v.alive: ok("survives one", false); v.alive = true
+	# the shield: faces the shooter, then turns its back
+	var foe: Pawn = sv.pawns[4]; foe.position = open + Vector3(0, 0, -12); foe.velocity = Vector3.ZERO
+	a.position = open; a.velocity = Vector3.ZERO; a.hp = 100; a.armor = 0; h.yaw = 0; h.pitch = 0; h.b = Rules.GUARD; await steps(10)
+	var bang := func(from: Vector3) -> void:
+		var way := (a.position + Vector3(0, 1.1, 0) - from).normalized(); sv.rounds.append([foe, 4, from, way * 270.0, 0.0, 0.0, {}])
+	ok("raises the shield", a.guarding and a.shield == Rules.SHIELD)
+	bang.call(open + Vector3(0, 1.2, -10)); await steps(8); ok("it stops a bullet from the front", a.hp == 100 and a.shield < Rules.SHIELD, "%.0f of %.0f left" % [a.shield, Rules.SHIELD])
+	bang.call(open + Vector3(0, 1.2, 10)); await steps(8); ok("but not from behind", a.hp < 100, "%.0f health" % a.hp)
+	a.hp = 100; a.shield = Rules.SHIELD; sv.cans.append([foe, 4, a.position + Vector3(0, 0.4, -1.2), Vector3.ZERO, 0.02]); await steps(4); ok("it stops a rocket", a.hp == 100 and a.shield < Rules.SHIELD, "%.0f left" % a.shield)
+	a.hp = 100; a.shield = Rules.SHIELD; sv.cans.append([foe, 4, a.position + Vector3(0, 0.4, 1.2), Vector3.ZERO, 0.02]); await steps(4); ok("but not one behind it", a.hp < 100, "%.0f health" % a.hp)
+	var shots_had: int = a.shots; h.b = Rules.GUARD | Rules.FIRE; await steps(20); ok("no shooting behind it", a.shots == shots_had)
+	h.b = Rules.GUARD | Rules.SPRINT; h.move = Vector2(0, -1); await steps(40); ok("and only a slow walk", Vector2(a.velocity.x, a.velocity.z).length() < 3.1, "%.1f m/s" % Vector2(a.velocity.x, a.velocity.z).length()); h.move = Vector2.ZERO; h.b = Rules.GUARD; a.position = open; await steps(5)
+	a.hp = 100; a.shield = 40; bang.call(open + Vector3(0, 1.2, -10)); await steps(8); ok("breaks when it has had enough", a.shield == 0 and not a.guarding and a.hp == 100)
+	h.b = 0; await steps(int(Rules.SHIELD_LOST * 60) - 60); ok("is gone for a while", a.shield == 0); await steps(90); ok("and comes back", a.shield >= Rules.SHIELD * 0.3, "%.0f" % a.shield); await steps(600); ok("mends", a.shield == Rules.SHIELD)
+	# a whole salvo at somebody in the open: where it was aimed
+	var tgt: Pawn = sv.pawns[2]; tgt.position = open + Vector3(0, 0, -45); tgt.velocity = Vector3.ZERO; tgt.hp = 100; tgt.armor = 0; a.position = open; h.yaw = 0; h.pitch = 0.5 * asin(15.0 * 45 / (42.0 * 42.0)) - 0.235; a.bombs[4] = 1; a.bomb = 4; await steps(3); await press(Rules.FRAG); await steps(200)
+	ok("a salvo hurts at 45 m, and need not kill", tgt.hp < 85, "%.0f health left" % tgt.hp); tgt.alive = true; a.hp = 100
 	# doors
 	var dn := 0
 	for k in sv.arena.doors.size(): if sv.arena.doors[k].kind == "wood": dn = k
@@ -97,8 +114,8 @@ func _run() -> void:
 	ok("and cannot be used again", sv.arena.cars.near(a.position) != n)
 	# what is left behind
 	for k in sv.loot.keys(): sv.loot.erase(k)
-	v.alive = true; v.position = open; v.slots[1] = [3, 8, 16, Rules.QUIET]; v.balms = 0; v.kits = 1; v.bombs = [2, 0, 1, 0]; v.armor = 60; v.hp = 1; sv._hurt(v, 500, a, 0, open); await steps(2)
-	var left := sv.loot.values().map(func(l): return l[0]); left.sort(); ok("a beaten robot leaves everything", left == [0, 3, 101, 103, 103, 105, 107, 108], str(left))
+	v.alive = true; v.position = open; v.slots[1] = [3, 8, 16, Rules.QUIET]; v.balms = 0; v.kits = 1; v.bombs = [2, 0, 1, 0, 1]; v.armor = 60; v.hp = 1; sv._hurt(v, 500, a, 0, open); await steps(2)
+	var left := sv.loot.values().map(func(l): return l[0]); left.sort(); ok("a beaten robot leaves everything", left == [0, 3, 101, 103, 103, 105, 107, 108, 120], str(left))
 	a.position = open; a.velocity = Vector3.ZERO; a.armor = 0; a.slots[a.slot][2] = 0; await steps(20); ok("the core gives ammunition and armour", a.slots[a.slot][2] > 0 and a.armor >= 25)
 	var kinds := {}; sv.start_match(); for l in sv.loot.values(): kinds[Rules.loot_name(l[0]).left(12)] = kinds.get(Rules.loot_name(l[0]).left(12), 0) + 1
 	print("LOOT on the city map: ", sv.loot.size(), " ", kinds)

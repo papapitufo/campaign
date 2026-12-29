@@ -21,8 +21,8 @@ var kits := 0
 var slot := 0
 var last_slot := 0
 var slots := [[0, 12, 48, 0], [-1, 0, 0, 0], [-1, 0, 0, 0], [-1, 0, 0, 0], [-1, 0, 0, 0], [-1, 0, 0, 0]] # [gun, magazine, reserve, attachments]
-var bombs := [0, 0, 0, 0] # how many of each of Rules.BOMBS
-var bomb := 0 # the one ready to throw
+var bombs := [0, 0, 0, 0, 1] # how many of each of Rules.BOMBS
+var bomb := Rules.RACK # the one ready to throw
 var hit_by_car := 0.0 # when last run over
 var dealt := 0.0 # damage, shots, hits: for the summary
 var shots := 0
@@ -30,6 +30,9 @@ var landed := 0
 var died_at := 0.0
 var paint := 0
 var cool := 0.0
+var shield := Rules.SHIELD # what it can still stop; the client hears it from the server
+var shield_wait := 0.0 # until it mends
+var guarding := false
 var reload_left := 0.0
 var heal_left := 0.0
 var mending := 0 # 0 cell, 1 kit
@@ -97,6 +100,7 @@ func step(i: PackedFloat32Array) -> void:
 	var gait: Dictionary = Rules.GAIT
 	var dir := Basis(Vector3.UP, yaw) * Vector3(i[1], 0, i[2])
 	on_ladder = false
+	guarding = false
 	if car >= 0:
 		aiming = false
 		crouched = false
@@ -125,10 +129,12 @@ func step(i: PackedFloat32Array) -> void:
 		velocity.z = move_toward(velocity.z, want.z, 26 * Rules.DT)
 		velocity.y = move_toward(velocity.y, -fall, 20 * Rules.DT)
 	else:
-		aiming = b & Rules.AIM != 0
+		guarding = b & Rules.GUARD != 0 and shield > 0 and land <= 0
+		aiming = b & Rules.AIM != 0 and not guarding
 		crouched = grounded and (b & Rules.CROUCH != 0 or land > maxf(land_time * 0.45, 0.12))
 		var speed: float = gait.walk
 		if crouched: speed = 2.5
+		elif guarding: speed = 3.0
 		elif aiming: speed = minf(3.1, gait.walk * 0.74)
 		elif b & Rules.SPRINT and i[2] < -0.3: speed = gait.run
 		var depth := Rules.SEA - position.y if arena == null or not arena.dry(position) else -1.0
@@ -207,6 +213,11 @@ func lean() -> Vector3:
 	elif v < g.walk: o = o.lerp(Vector2(0.28, -0.14), smoothstep(g.walk * 0.65, g.walk, v))
 	else: o = Vector2(0.28, -0.14).lerp(Vector2(0.34, -0.18), smoothstep(g.walk, g.run * 0.95, v))
 	return Vector3(-sin(yaw) * o.x, o.y, -cos(yaw) * o.x) if grounded and car < 0 else Vector3.ZERO
+
+# Is the shield between this robot and something coming from there? facing: which way it looked at that moment
+static func covers(facing: float, towards: Vector3) -> bool:
+	var flat := Vector3(towards.x, 0, towards.z)
+	return flat.length() > 0.45 * towards.length() and flat.normalized().dot(Rules.forward(facing, 0)) > 0.42
 
 func can_sail() -> bool: # stepped off something high: the sails open again
 	return ride < 0 and position.y > Rules.SEA + 4.0 and ray(position + Vector3(0, 0.2, 0), position - Vector3(0, 6.5, 0)).is_empty()

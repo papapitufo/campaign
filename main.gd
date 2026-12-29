@@ -644,6 +644,7 @@ func _process(dt: float) -> void:
 	_pad_axis(JOY_AXIS_TRIGGER_LEFT, 1.0 if game.on_target else 0.0)
 	_pad_button(JOY_BUTTON_A, fmod(t, 3) < 0.7)
 	_pad_button(JOY_BUTTON_RIGHT_SHOULDER, fmod(t, 9) < 1.2)
+	_pad_button(JOY_BUTTON_LEFT_SHOULDER, args.has("shield") and fmod(t, 9) > 4.0 and fmod(t, 9) < 6.0)
 	_pad_button(JOY_BUTTON_B, fmod(t, 7) > 6.9)
 	_pad_button(JOY_BUTTON_X, fmod(t, 1.0) < 0.1)
 	_pad_button(JOY_BUTTON_LEFT_STICK, fmod(t, 4) < 0.1)

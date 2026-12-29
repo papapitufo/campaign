@@ -3,7 +3,7 @@ extends RefCounted
 # Reads whichever gamepad is connected, plus keyboard and mouse.
 # Pad: left stick move, right stick look, RT fire, LT aim, A jump, B crouch, X pick up / reload,
 # Y tap swap, hold for the weapon wheel, L3 sprint, R3 scope zoom, D-pad up heal, left / right next weapon, down next canister, Menu pause.
-# RB: hold to aim the chosen canister, LB: smoke; release to throw, B cancels. Gliding: left stick turns, right stick dives.
+# RB: hold to aim the chosen canister or the rockets; release to throw, B cancels. LB: hold for the shield. Gliding: left stick turns, right stick dives.
 # Driving: RT go, LT brake and reverse, left stick steers, A handbrake, X gets out.
 var sens := 1.0
 var invert := false
@@ -30,6 +30,8 @@ var rolled := 0 # mouse wheel clicks
 var wound_by := 0 # which button is held
 var spent := false # throw cancelled, wait for the button to come up
 static var helper := {} # small program that shakes a Stadia pad when the system cannot
+var guarded := false # has found the shield button
+var racked := false # and the rockets
 var sprint_on := false
 var crouch_on := false
 var held := {}
@@ -135,7 +137,7 @@ func drive() -> Array:
 	return [Vector2(clampf(x, -1, 1), clampf(-gas, -1, 1)), b]
 
 # Returns [move, buttons]. guns: what is in each place, or -1; bombs: how many of each; bomb: the chosen one
-func sample(near_gun: bool, bombs := [0, 0, 0, 0], bomb := 0, guns := [], slot := 0) -> Array:
+func sample(near_gun: bool, bombs := [0, 0, 0, 0, 0], bomb := 0, guns := [], slot := 0) -> Array:
 	var m := stick(Vector2(axis(JOY_AXIS_LEFT_X), axis(JOY_AXIS_LEFT_Y)), 0.15, 1.2)
 	if m != Vector2.ZERO: using_pad = true
 	m += Vector2(int(key(KEY_D)) - int(key(KEY_A)), int(key(KEY_S)) - int(key(KEY_W)))
@@ -154,6 +156,15 @@ func sample(near_gun: bool, bombs := [0, 0, 0, 0], bomb := 0, guns := [], slot :
 	if sprint_on or (key(KEY_SHIFT) and not crouch_on):
 		b |= Rules.SPRINT
 		crouch_on = false
+	var shelter := not wheel and (button(JOY_BUTTON_LEFT_SHOULDER) or key(KEY_CTRL) or captured and Input.is_mouse_button_pressed(MOUSE_BUTTON_XBUTTON1))
+	if shelter:
+		guarded = true
+		b |= Rules.GUARD
+		b &= ~Rules.SPRINT
+		sprint_on = false
+		if winding >= 0:
+			winding = -1
+			spent = true
 	if button(JOY_BUTTON_A) or key(KEY_SPACE):
 		b |= Rules.JUMP
 		crouch_on = false
@@ -196,8 +207,8 @@ func sample(near_gun: bool, bombs := [0, 0, 0, 0], bomb := 0, guns := [], slot :
 		pick_for -= 1
 		b |= Rules.PICK * (pick_n + 1)
 	if edge("bomb", button(JOY_BUTTON_DPAD_DOWN) or key(KEY_T)):
-		for n in 4:
-			var q := (bomb + 1 + n) % 4
+		for n in bombs.size():
+			var q := (bomb + 1 + n) % bombs.size()
 			if bombs[q] > 0:
 				b |= Rules.BOMB * (q + 1)
 				break
@@ -206,14 +217,15 @@ func sample(near_gun: bool, bombs := [0, 0, 0, 0], bomb := 0, guns := [], slot :
 		heft = (heft + 1) % 3
 		save()
 	if button(JOY_BUTTON_DPAD_UP) or key(KEY_H): b |= Rules.HEAL
-	var holds := [button(JOY_BUTTON_RIGHT_SHOULDER) or key(KEY_G), button(JOY_BUTTON_LEFT_SHOULDER) or key(KEY_F)]
+	var holds := [button(JOY_BUTTON_RIGHT_SHOULDER) or key(KEY_G), key(KEY_F)]
 	if winding >= 0 and not holds[wound_by]: # let go: throw
 		b |= [Rules.FRAG, Rules.SMOKE][wound_by]
+		if winding == Rules.RACK: racked = true
 		winding = -1
 	elif winding >= 0:
 		if wound_by == 0: winding = bomb if bombs[bomb] > 0 else -1 # changed for another while holding
 	elif not holds[0] and not holds[1]: spent = false
-	elif winding < 0 and not spent:
+	elif winding < 0 and not spent and not shelter:
 		wound_by = 0 if holds[0] else 1
 		if holds[0] and bombs[bomb] > 0: winding = bomb
 		elif holds[1] and bombs[1] > 0: winding = 1

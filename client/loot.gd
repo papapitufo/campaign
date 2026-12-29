@@ -73,6 +73,17 @@ static func _build(type: int) -> ArrayMesh:
 			k.add(Kit.tube(0.10, 0.11, 0.17, 24), Kit.shell(Color(0.30, 0.05, 0.035), 0.5, 0.35), Vector3(0, 0.09, 0)).add(Kit.tube(0.055, 0.10, 0.035, 24), steel, Vector3(0, 0.19, 0))
 			for y in [0.02, 0.09, 0.16]: k.add(Kit.tube(0.113, 0.113, 0.018, 24), dark, Vector3(0, y, 0))
 			k.add(Kit.hoop(0.045, 0.058), steel, Vector3(0, 0.235, 0), Vector3(90, 0, 0)).add(Kit.block(Vector3(0.07, 0.05, 0.012), 0.004), Kit.glow(Color(1.0, 0.25, 0.05), 2.4), Vector3(0, 0.125, -0.108))
+		Rules.HORNETS: # four little rockets in a clip
+			for i in 4:
+				var x := (i - 1.5) * 0.072
+				k.add(Kit.tube(0.024, 0.024, 0.20, 14), Kit.shell(Color(0.42, 0.43, 0.38), 0.45, 0.3), Vector3(x, 0.15, 0)).add(Kit.tube(0.004, 0.024, 0.06, 14), Kit.shell(Color(0.70, 0.10, 0.03), 0.4, 0.1), Vector3(x, 0.28, 0)).add(Kit.tube(0.026, 0.026, 0.02, 14), Kit.shell(Color(0.85, 0.50, 0.03), 0.5, 0.0), Vector3(x, 0.215, 0))
+				k.add(Kit.tube(0.018, 0.013, 0.03, 12), dark, Vector3(x, 0.035, 0))
+			for y in [0.09, 0.18]: k.add(Kit.block(Vector3(0.31, 0.030, 0.070), 0.008), dark, Vector3(0, y, 0))
+		-1: # one of them, on its way: nose along -Z
+			var fwd := Vector3(-90, 0, 0)
+			k.add(Kit.tube(0.028, 0.028, 0.24, 12), Kit.shell(Color(0.42, 0.43, 0.38), 0.45, 0.3), Vector3.ZERO, fwd).add(Kit.tube(0.004, 0.028, 0.07, 12), Kit.shell(Color(0.70, 0.10, 0.03), 0.4, 0.1), Vector3(0, 0, -0.155), fwd)
+			for i in 4: k.add(Kit.block(Vector3(0.060, 0.005, 0.06), 0.002), dark, Vector3(cos(i * PI / 2) * 0.045, sin(i * PI / 2) * 0.045, 0.10), Vector3(0, 0, i * 90))
+			k.add(Kit.tube(0.020, 0.012, 0.05, 10), Kit.glow(Color(1.0, 0.55, 0.15), 6.0), Vector3(0, 0, 0.145), fwd)
 		Rules.KIT: # repair kit: a white case with a green cross
 			var white := Kit.shell(Color(0.78, 0.80, 0.78), 0.42, 0.05)
 			var cross := Kit.glow(Color(0.15, 1.0, 0.40), 1.5)

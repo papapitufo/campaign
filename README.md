@@ -23,8 +23,9 @@ An original online battle royale: 16 robots, two maps, and the Front, a wall of 
 | Repair | D-pad up | H |
 | Sprint | Click left stick | Shift |
 | Scope zoom | Click right stick | V |
-| Throw the chosen canister / smoke | Hold RB / LB to see the arc, release to throw, B puts it away | Hold G / F, C puts it away |
-| Next kind of canister | D-pad down | T |
+| Fire the rockets, or throw the chosen canister | Hold RB to see the arc, release, B puts it away | Hold G (F for smoke), C puts it away |
+| Shield | Hold LB | Hold Ctrl or the side mouse button |
+| Next: rockets or another kind of canister | D-pad down | T |
 | Driving | RT go, LT brake and reverse, left stick steers, A handbrake, X gets out | W / S, A / D, Space, E |
 | Gliding: turn | Left stick | A / D |
 | Gliding: dive / float | Right stick down / up | Mouse down / up |
@@ -35,6 +36,10 @@ Ammunition, repair cells, armour, canisters and attachments are picked up by wal
 **Health:** repair cells (+45) and the rarer repair kits (full) stand under a green light and show as green crosses on the map. When you are hurt with none left, a green cross points to the nearest. The kit is used when health is 45 or less, or when there are no cells.
 
 **Canisters:** Frag (23 m throw) · Smoke · Skipper (over 50 m, bursts on contact) · Kettle (10 m, huge blast: throw it and run).
+
+**Rockets and shield:** every robot starts with one salvo of *Hornets*, four small rockets that rise out of the backpack and follow the same kind of arc as a throw, up to about 120 m; more lie about, three salvos at most. The shield is folded on the left forearm: it stops bullets and blasts from the front (180 damage, then it breaks and is gone for 10 seconds; a scratched one mends after 4 seconds of peace). Behind it a robot walks slowly and cannot shoot, reload or repair. Numbers: `SALVO` and `SHIELD` in `shared/rules.gd`; looks: `Avatar._gadgetry`.
+
+**Being hit:** a round leaves sparks, flakes of paint and a glowing dent where it lands on the plating, and nudges the robot by where it struck: chest, arm, head or leg (`Avatar.struck`, `Shots._meet`). Only for the eye; feet and aim are untouched. Stills and measurements: `Godot --path . res://tests/arms.tscn -- shots=<dir>`.
 
 **Beaten robots** leave all their weapons and supplies, at least one repair cell, and a salvage core under a golden light: ammunition for every gun and +25 armour.
 
@@ -72,7 +77,7 @@ Ammunition, repair cells, armour, canisters and attachments are picked up by wal
 
 **Vibration:** Off / Light / Normal / Strong in the menu. On macOS, `tools/padbuzz` drives a Stadia pad directly if the system cannot.
 
-**First launch:** on a computer that has never run the game, preparing the graphics takes a minute or two; the game says so, and the match waits (a player counts as ready once their picture moves, `Game.warming`). Keep `shader_baker/enabled` on for the macOS export, and export it with a window (not `--headless`): without it most first launches crashed or hung in Apple's shader compiler; with it 9 of 10 worked, and starting again was enough for the tenth.
+**First launch:** on a computer that has never run the game, preparing the graphics takes a minute or two; the game says so, and the match waits (a player counts as ready once their picture moves, `Game.warming`). Keep `shader_baker/enabled` on for the macOS export, and export it with a window (not `--headless`): without it most first launches crashed or hung in Apple's shader compiler; with it 9 of 10 worked, and starting again was enough for the tenth. Since the new plants and cars it also needs `min_macos_version_arm64` at 14.0 or later: at 13.0 the main shaders cannot be prepared in advance and a first launch crashed; at 14.0 six of six worked, in about two minutes each.
 
 **With friends:** choose "Host for friends". Same network: they enter the address shown. Over the internet: forward UDP port 7777 or run a server:
 `Godot --headless --path . -- server port=7777 bots=0 map=2` (bots: 0 easy, 1 normal, 2 hard; map: 0 Harbour, 1 Meridian, 2 in turn).

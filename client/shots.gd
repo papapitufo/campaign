@@ -144,6 +144,13 @@ func rehearse(on: bool) -> void:
 	trial.setup(Vector3(0, -50, 0), 0.3, null, scenery.land, Color.GRAY)
 	trial.global_position = cam.global_position - cam.global_basis.z * 9.0
 	_bit("clod", trial.global_position, Vector3.ZERO, 1.0, 0.05, 0.0, Color.GRAY)
+	var dent := MeshInstance3D.new()
+	dent.mesh = QuadMesh.new()
+	dent.material_override = Avatar.dent_skin
+	trial.add_child(dent)
+	dent.global_transform = Transform3D(cam.global_basis.scaled(Vector3.ONE * 0.05), trial.global_position)
+	var dart := Loot.model(-1)
+	trial.add_child(dart)
 
 # drop: how many metres it fell. Under a storey only dust; then cracks, then a crater that grows with the height.
 func crater(at: Vector3, drop: float) -> void:
@@ -193,6 +200,7 @@ func _advance(r: Array, dt: float) -> bool:
 	var kind := 0 if wall.is_empty() else 1
 	var normal: Vector3 = -dir if wall.is_empty() else wall.normal
 	var hit: Avatar = null
+	var stopped := false # by a shield
 	for id in game.others: # a robot in the way gets sparks instead of dust
 		var o: Dictionary = game.others[id]
 		if id == r[3] or o.dead or not o.av.visible: continue
@@ -202,6 +210,7 @@ func _advance(r: Array, dt: float) -> bool:
 			kind = 2
 			normal = -dir
 			hit = o.av
+			stopped = o.av.guarding and Pawn.covers(o.av.rotation.y, -dir)
 	var end := from + dir * reach
 	if end.y < Rules.SEA and from.y >= Rules.SEA:
 		end = from + (end - from) * ((from.y - Rules.SEA) / maxf(from.y - end.y, 0.001))
@@ -215,10 +224,34 @@ func _advance(r: Array, dt: float) -> bool:
 		if near.distance_to(ear) < 3.5 and near.distance_to(from) > 0.01:
 			r[5] = true
 			game.sound_at("whiz%d" % (randi() % 3), near, 4, 30)
-	if kind == 2 and hit: hit.struck(dir, r[6] * (0.45 if r[4] else 1.0))
-	if kind > 0: _land([end, 0, 0, kind, normal, r[4], r[6]])
+	if kind == 2 and hit: _meet(hit, end, dir, r[6] * (0.45 if r[4] else 1.0), stopped, r[4])
+	elif kind > 0: _land([end, 0, 0, kind, normal, r[4], r[6]])
 	if kind == 1 and wall.collider.has_meta("door") and not bits.mark.is_empty() and bits.mark[-1][0].distance_to(end) < 0.2: bits.mark.pop_back() # no hole left hanging in the air when it opens
 	return kind > 0 or r[2] > 450.0
+
+# A round meets a robot, or the shield it is holding up
+func _meet(a: Avatar, at: Vector3, dir: Vector3, hard: float, stopped: bool, few: bool) -> void:
+	var on: Array = a._dent(at, dir, hard) if stopped else a.struck(dir, hard, at)
+	var where: Vector3 = on[0] if not on.is_empty() else at
+	var n: Vector3 = on[1] if not on.is_empty() else -dir
+	_land([where, 0, 0, 2, n, few, hard])
+	if stopped:
+		a.parried(hard)
+		game.sound_at("clang", where, 7, 70, lerpf(-9.0, -2.0, hard))
+	if few and randf() < 0.6: return
+	_bit("flash", where + n * 0.03, Vector3.ZERO, 0.05, 1.0, 0.0, Color(randf(), 0.0, 0.0, 0.9), 0.0, Basis.from_scale(Vector3.ONE * (0.16 + 0.24 * hard)))
+	var coat := a.paint
+	for k in int(2 + 5 * hard): _bit("clod", where + n * 0.03, (n + _rand() * 0.8).normalized() * randf_range(1.2, 3.8) + Vector3.UP * 0.8, randf_range(0.5, 1.0), randf_range(0.006, 0.013), 0.0, coat if randf() < 0.7 else Color(0.10, 0.10, 0.11), GRAVITY, Basis.from_euler(_rand() * 3), a.global_position.y) # flakes of paint
+
+# Hot gas and smoke behind a rocket
+func trail(at: Vector3, vel: Vector3) -> void:
+	_bit("smoke", at - vel.normalized() * 0.25, vel * 0.05 + _rand() * 0.35, randf_range(0.5, 0.9), 0.10, 0.55, Color(0.70, 0.68, 0.65, 0.34))
+	_bit("flash", at - vel.normalized() * 0.22, vel, 0.03, 1.0, 0.0, Color(randf(), 0.0, 0.0, 0.9), 0.0, Basis.from_scale(Vector3.ONE * randf_range(0.22, 0.34)))
+
+# A shield gives way
+func shatter(at: Vector3, facing: Vector3, coat: Color) -> void:
+	for k in 26: _bit("clod", at + _rand() * Vector3(0.35, 0.5, 0.35), facing * randf_range(0.2, 2.4) + _rand() * 2.0 + Vector3.UP * 1.6, randf_range(0.9, 1.7), randf_range(0.015, 0.045), 0.0, coat if randf() < 0.7 else Color(0.10, 0.10, 0.11), GRAVITY, Basis.from_euler(_rand() * 3), at.y - 1.0)
+	for k in 24: _bit("streak", at, (facing + _rand()).normalized() * randf_range(3.0, 9.0), randf_range(0.15, 0.4), 0.007, 0.0, Color(2.6, 1.5, 0.5, 1.0), GRAVITY)
 
 func _land(r: Array) -> void:
 	var at: Vector3 = r[0]

@@ -11,6 +11,7 @@ var pawns := {} # id -> Pawn
 var people := {} # peer -> [name, body, paint]
 var rounds: Array = [] # bullets in flight: [shooter, gun with fittings, position, velocity, metres flown, view delay, shot tally]
 var cans: Array = [] # thrown canisters: [thrower, kind, position, velocity, fuse]
+var racks: Array = [] # rockets still to leave a back: [who, how many, seconds to the next, velocity]
 var fuses: Array = [] # wrecked cars about to go up: [car, seconds, who did it]
 var clouds: Array = [] # smoke: [position, until]
 var loot := {} # id -> [type, position, magazine, reserve, attachments]
@@ -57,6 +58,7 @@ func start_match() -> void:
 	trail.clear()
 	rounds.clear()
 	cans.clear()
+	racks.clear()
 	fuses.clear()
 	clouds.clear()
 	time = 0.0
@@ -114,7 +116,7 @@ func start_match() -> void:
 				p.position = o * Vector3(0, 0.1, 1.5)
 				p.yaw = atan2(o.basis.z.x, o.basis.z.z)
 			p.slots = [[0, 12, 48, 0], [2, 30, 90, 9], [4, 5, 15, 0], [1, 5, 20, 0], [6, 60, 60, 2], [-1, 0, 0, 0]]
-			p.bombs = [2, 1, 3, 1]
+			p.bombs = [2, 1, 3, 1, 3]
 			p.hp = 62
 			p.kits = 1
 	running = true
@@ -126,7 +128,7 @@ func start_match() -> void:
 	set_meta("seed", sd)
 
 # What lies beside a gun: nearly a third of it heals
-const EXTRAS := {Rules.BALM: 24, Rules.KIT: 7, Rules.AMMO: 19, Rules.PLATE: 13, Rules.FRAGS: 10, Rules.SMOKES: 6, Rules.SKIPS: 8, Rules.KETTLES: 5, Rules.FIT: 2, Rules.FIT + 1: 2, Rules.FIT + 2: 2, Rules.FIT + 3: 2}
+const EXTRAS := {Rules.BALM: 24, Rules.KIT: 7, Rules.AMMO: 17, Rules.PLATE: 13, Rules.FRAGS: 8, Rules.HORNETS: 5, Rules.SMOKES: 5, Rules.SKIPS: 8, Rules.KETTLES: 5, Rules.FIT: 2, Rules.FIT + 1: 2, Rules.FIT + 2: 2, Rules.FIT + 3: 2}
 func _extra() -> int:
 	var n := rng.randi() % 100
 	for k in EXTRAS:
@@ -226,6 +228,7 @@ func _physics_process(dt: float) -> void:
 		return
 	for p: Pawn in pawns.values():
 		if not p.alive: continue
+		_mend(p, dt)
 		if p.peer == 0:
 			_run(p, p.brain.input(dt))
 		else:
@@ -246,10 +249,11 @@ func _physics_process(dt: float) -> void:
 	if arena.rail: arena.rail.move(time)
 	var now := {}
 	for p: Pawn in pawns.values():
-		if p.alive and not p.gliding: now[p.id] = [p.feet() if p.ride < 0 else Rail.seen(p, time), p.crouched or p.car >= 0, p.lean()]
+		if p.alive and not p.gliding: now[p.id] = [p.feet() if p.ride < 0 else Rail.seen(p, time), p.crouched or p.car >= 0, p.lean(), p.yaw if p.guarding else INF]
 	trail.append([time, now])
 	if trail.size() > 30: trail.pop_front()
 	_fly(dt)
+	_racks(dt)
 	_cans(dt)
 	_fuses(dt)
 	if opened < parcels.list.size() and time >= parcels.list[opened].lands: _deliver(parcels.list[opened])
@@ -302,8 +306,13 @@ func _act(p: Pawn, i: PackedFloat32Array) -> void:
 		return
 	_auto_pickup(p)
 	var bomb := (b / Rules.BOMB) & 7
-	if bomb > 0 and bomb <= 4: p.bomb = bomb - 1
+	if bomb > 0 and bomb <= Rules.BOMBS.size(): p.bomb = bomb - 1
 	if p.busy(): return
+	if p.guarding: # both arms are behind it
+		p.reload_left = 0
+		p.heal_left = 0
+		p.cool = maxf(p.cool, 0.25)
+		return
 	var want := (b / Rules.PICK) & 7
 	if pressed & Rules.DROP:
 		_drop_gun(p, want - 1 if want > 0 and want <= Rules.SLOTS else p.slot)
@@ -439,6 +448,9 @@ func _blast(at: Vector3, radius: float, most: float, by: Pawn, code: int, from_c
 		var wall := v.ray(at + Vector3(0, 0.15, 0), mid)
 		if not wall.is_empty() and wall.collider.get_meta("car", -1) != from_car.get("id", -2): continue
 		var harm := most * pow(1.0 - d / radius, 0.8) * (0.6 if v.car >= 0 else 1.0)
+		if v.guarding and Pawn.covers(v.yaw, at - mid):
+			_block(v, harm, by, at)
+			continue
 		if by != null and v != by: by.dealt += minf(harm, v.hp)
 		_hurt(v, harm, by, code, at)
 		if by != null and by.peer != 0 and v != by: net.s_event.rpc_id(by.peer, "hit", [harm, false, not v.alive])
@@ -459,7 +471,7 @@ func _deliver(q: Dictionary) -> void:
 	var gun: int = [4, 6, 9, 3, 7][rng.randi() % 5]
 	var fits := 0
 	for bit in [Rules.SCOPE, Rules.GRIP, Rules.LONGMAG, Rules.QUIET if rng.randf() < 0.5 else 0]: if bit and Rules.can_fit(gun, bit): fits |= bit
-	var heap := [Rules.GOLD, gun, Rules.KIT, Rules.KIT, Rules.AMMO, Rules.KETTLES]
+	var heap := [Rules.GOLD, gun, Rules.KIT, Rules.KIT, Rules.AMMO, Rules.KETTLES, Rules.HORNETS]
 	for i in heap.size():
 		var a: float = q.way + i * TAU / (heap.size() - 1)
 		var at: Vector3 = q.at + (Vector3.ZERO if i == 0 else Vector3(cos(a), 0, sin(a)) * 0.95)
@@ -475,7 +487,7 @@ func _auto_pickup(p: Pawn) -> void:
 		if l[0] == Rules.AMMO:
 			for s in p.slots:
 				if s[0] >= 0: s[2] = mini(s[2] + Rules.GUNS[s[0]].mag * 2, Rules.GUNS[s[0]].res * 2)
-		elif l[0] >= Rules.FIT:
+		elif l[0] >= Rules.FIT and l[0] < Rules.FIT + 4:
 			var bit: int = 1 << (l[0] - Rules.FIT)
 			var into: Array = []
 			for q in Rules.SLOTS: # the gun in hand first
@@ -483,8 +495,8 @@ func _auto_pickup(p: Pawn) -> void:
 				if into.is_empty() and g[0] >= 0 and not g[3] & bit and Rules.can_fit(g[0], bit): into = g
 			if into.is_empty(): continue
 			into[3] |= bit
-		elif l[0] >= Rules.FRAGS and l[0] < Rules.FRAGS + 4:
-			var n: int = l[0] - Rules.FRAGS
+		elif Rules.bomb_of(l[0]) >= 0:
+			var n := Rules.bomb_of(l[0])
 			if p.bombs[n] >= Rules.BOMBS[n].most: continue
 			p.bombs[n] += 1
 			if p.bombs[p.bomb] == 0 or (p.bomb == 1 and n != 1 and p.bombs[n] == 1): p.bomb = n
@@ -612,6 +624,9 @@ func _fly(dt: float) -> void:
 				who = id
 				part = h[0]
 		b[4] += reach
+		if who != 0 and (past[who].size() > 3 and not is_inf(past[who][3]) and Pawn.covers(past[who][3], -dir) or pawns[who].guarding and Pawn.covers(pawns[who].yaw, -dir)):
+			_block(pawns[who], Rules.tuned(b[1] % 16, b[1] / 16).dmg, p, p.position)
+			continue
 		if who == 0:
 			if wall.is_empty() and b[4] < 450.0 and from.y > -8.0:
 				b[2] = from + step
@@ -636,11 +651,51 @@ func _throw(p: Pawn, kind: int) -> void:
 	p.cool = maxf(p.cool, 0.6)
 	p.heal_left = 0
 	var vel := Rules.throw_speed(p, kind)
-	var from := Rules.throw_from(p)
+	if kind == Rules.RACK:
+		racks.append([p, Rules.SALVO, 0.10, vel])
+		tell("rack", [p.id])
+		stats.salvos = stats.get("salvos", 0) + 1
+	else: _loose(p, kind, Rules.throw_from(p, kind), vel)
+	if p.bombs[kind] == 0 and kind == p.bomb: # move on to something there is some of
+		for k in p.bombs.size(): if p.bombs[p.bomb] == 0: p.bomb = (p.bomb + 1) % p.bombs.size()
+
+func _loose(p: Pawn, kind: int, from: Vector3, vel: Vector3) -> void:
 	cans.append([p, kind, from, vel, Rules.BOMBS[kind].fuse])
 	tell("can", [p.id, kind, from, vel])
-	if p.bombs[kind] == 0 and kind == p.bomb: # move on to something there is some of
-		for k in 4: if p.bombs[p.bomb] == 0: p.bomb = (p.bomb + 1) % 4
+
+# One rocket after another, each a little off the line of the others
+func _racks(dt: float) -> void:
+	for r in racks.duplicate():
+		var p: Pawn = r[0]
+		r[2] -= dt
+		if r[2] > 0 and p.alive: continue
+		if not p.alive or r[1] <= 0 or p.car >= 0:
+			racks.erase(r)
+			continue
+		var vel: Vector3 = r[3]
+		var side := vel.cross(Vector3.UP).normalized()
+		_loose(p, Rules.RACK, Rules.throw_from(p, Rules.RACK), vel.rotated(Vector3.UP, rng.randf_range(-0.032, 0.032)).rotated(side, rng.randf_range(-0.018, 0.018)) if r[1] < Rules.SALVO else vel)
+		r[1] -= 1
+		r[2] = Rules.SALVO_GAP
+
+# The shield takes it instead of the robot
+func _block(v: Pawn, d: float, by: Pawn, from: Vector3) -> void:
+	if not v.alive or ending > 0 or v.shield <= 0: return
+	stats.blocked = stats.get("blocked", 0) + 1
+	v.shield -= d
+	v.shield_wait = Rules.SHIELD_REST
+	if v.shield <= 0:
+		v.shield = 0.0
+		v.shield_wait = Rules.SHIELD_LOST
+		tell("broke", [v.id])
+	if v.peer != 0: net.s_event.rpc_id(v.peer, "blocked", [d, from])
+	if by != null and by.peer != 0 and by != v: net.s_event.rpc_id(by.peer, "hit", [0.0, false, false, true])
+
+func _mend(p: Pawn, dt: float) -> void:
+	p.shield_wait = maxf(0, p.shield_wait - dt)
+	if p.shield_wait > 0 or p.shield >= Rules.SHIELD: return
+	p.shield = maxf(p.shield, Rules.SHIELD * 0.3) # back in one piece, if not as good as new
+	if not p.guarding: p.shield = minf(Rules.SHIELD, p.shield + Rules.SHIELD_MEND * dt)
 
 func _cans(dt: float) -> void:
 	for c in cans.duplicate():
@@ -691,7 +746,7 @@ func _hurt(v: Pawn, d: float, by: Pawn, g: int, from: Vector3) -> void:
 		if s[0] >= 0: _spill(s[0], v, s[1], s[2], s[3])
 	for n in maxi(1, v.balms): _spill(Rules.BALM, v, 0, 0)
 	for n in v.kits: _spill(Rules.KIT, v, 0, 0)
-	for k in 4: for n in v.bombs[k]: _spill(Rules.FRAGS + k, v, 0, 0)
+	for k in v.bombs.size(): for n in v.bombs[k]: _spill(Rules.bomb_loot(k), v, 0, 0)
 	if v.armor >= 25: _spill(Rules.PLATE, v, 0, 0)
 	var left := pawns.values().filter(func(q): return q.alive)
 	tell("kill", [by.id if by else 0, v.id, g, left.size(), left.size() + 1])
@@ -725,11 +780,11 @@ func _snapshots() -> void:
 				p.climb_left, p.climb_time, p.climb_from.x, p.climb_from.y, p.climb_from.z, p.climb_to.x, p.climb_to.y, p.climb_to.z, p.slide_rest,
 				p.car, p.car_yaw, arena.cars.list[p.car].hp / Cars.KINDS[arena.cars.list[p.car].kind].hp if p.car >= 0 else 0.0]))
 			for s in p.slots: o.append_array(PackedFloat32Array(s))
-			o.append_array(PackedFloat32Array([p.land, p.land_time, p.ride, p.ride_t]))
+			o.append_array(PackedFloat32Array([p.land, p.land_time, p.ride, p.ride_t, p.shield, p.bombs[Rules.RACK]]))
 		for q: Pawn in pawns.values():
 			if q == p or not q.alive: continue
 			if p != null and p.alive and q.position.distance_to(at) > 260: continue # never reveal far players
-			var f := int(q.grounded) | int(q.gliding) << 1 | int(q.crouched) << 2 | int(q.aiming) << 3 | int(q.reload_left > 0) << 4 | int(q.climb_left > 0) << 5 | int(q.on_ladder) << 6 | q.heft << 7 | (int(15.0 * clampf(1.0 - q.climb_left / q.climb_time, 0, 1)) << 9 if q.climb_left > 0 else 0) | (q.ride + 1) << 13 | int(q.armor > 100) << 16
+			var f := int(q.grounded) | int(q.gliding) << 1 | int(q.crouched) << 2 | int(q.aiming) << 3 | int(q.reload_left > 0) << 4 | int(q.climb_left > 0) << 5 | int(q.on_ladder) << 6 | q.heft << 7 | (int(15.0 * clampf(1.0 - q.climb_left / q.climb_time, 0, 1)) << 9 if q.climb_left > 0 else 0) | (q.ride + 1) << 13 | int(q.armor > 100) << 16 | int(q.guarding) << 17
 			var there := Rail.seen(q, time) # everybody else is told where the train has got to
 			o.append_array(PackedFloat32Array([q.id, there.x, there.y, there.z, q.yaw, q.pitch, f, q.slots[q.slot][0] + q.slots[q.slot][3] * 16, q.car, q.car_yaw]))
 		net.s_snap.rpc_id(peer, o)

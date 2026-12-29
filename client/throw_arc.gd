@@ -5,6 +5,8 @@ extends Node3D
 var dots := MultiMeshInstance3D.new()
 var spot := Decal.new()
 var mat := StandardMaterial3D.new()
+var pin := MeshInstance3D.new() # a ring that keeps its size on the screen, for throws that go far
+var far := 0.0 # metres to where it will strike
 const MANY := 70
 const GAP := 0.55 # metres between dots
 
@@ -43,6 +45,17 @@ func _ready() -> void:
 	spot.upper_fade = 0.02
 	spot.lower_fade = 0.02
 	add_child(spot)
+	var ring := TorusMesh.new()
+	ring.inner_radius = 0.80
+	ring.outer_radius = 1.0
+	ring.rings = 32
+	ring.ring_segments = 6
+	pin.mesh = ring
+	var over := mat.duplicate()
+	over.no_depth_test = true
+	pin.material_override = over
+	pin.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(pin)
 	visible = false
 
 func show_for(p: Pawn, kind: int, yaw: float, pitch: float) -> void:
@@ -50,21 +63,21 @@ func show_for(p: Pawn, kind: int, yaw: float, pitch: float) -> void:
 	if not visible: return
 	p.yaw = yaw
 	p.pitch = pitch
-	var at := Rules.throw_from(p)
+	var at := Rules.throw_from(p, kind)
 	var vel := Rules.throw_speed(p, kind)
 	var n := 0
 	var gone := 0.0
 	var left: float = Rules.BOMBS[kind].fuse
-	if kind == 2: left = 4.0
+	if kind == 2 or kind == Rules.RACK: left = 4.5
 	while left > 0:
 		var q := Rules.lob(p, at, vel, Rules.DT, kind)
 		gone += at.distance_to(q[0])
 		at = q[0]
 		vel = q[1]
 		left -= Rules.DT
-		if gone >= (GAP if kind != 2 else GAP * 1.7) and n < MANY:
+		if gone >= {2: GAP * 1.7, Rules.RACK: GAP * 3.2}.get(kind, GAP) and n < MANY:
 			gone = 0.0
-			dots.multimesh.set_instance_transform(n, Transform3D(Basis.from_scale(Vector3.ONE * (0.7 + 0.8 * n / MANY)), at))
+			dots.multimesh.set_instance_transform(n, Transform3D(Basis.from_scale(Vector3.ONE * maxf(0.7 + 0.8 * n / MANY, at.distance_to(p.position) * (0.09 if kind == Rules.RACK else 0.0))), at))
 			n += 1
 		if vel == Vector3.ZERO or q[2]: break
 	dots.multimesh.visible_instance_count = n
@@ -73,5 +86,14 @@ func show_for(p: Pawn, kind: int, yaw: float, pitch: float) -> void:
 	if kind != 1 and p.position.distance_to(at) < r: c = Color(1.0, 0.14, 0.08) # too close to yourself
 	mat.albedo_color = Color(c, 0.85)
 	spot.modulate = c
+	if kind == Rules.RACK: r += 0.8 # four of them, not all in one place
 	spot.position = at
 	spot.size = Vector3(r * 2, 5.0, r * 2)
+	far = Vector2(at.x - p.position.x, at.z - p.position.z).length()
+	var eye := get_viewport().get_camera_3d()
+	pin.visible = eye != null and (kind == Rules.RACK or kind == 2)
+	if pin.visible:
+		var d := at - eye.global_position
+		var size := d.length() * 0.018 * tan(deg_to_rad(eye.fov * 0.5)) / 0.72
+		pin.global_transform = Transform3D(Basis.looking_at(d.normalized(), Vector3.UP if absf(d.normalized().y) < 0.95 else Vector3.RIGHT) * Basis(Vector3.RIGHT, PI / 2) * Basis.from_scale(Vector3.ONE * size), at)
+		(pin.material_override as StandardMaterial3D).albedo_color = Color(c, 0.95)

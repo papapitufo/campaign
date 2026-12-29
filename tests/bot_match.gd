@@ -22,6 +22,7 @@ func _done(w: Pawn) -> void:
 	var alive := sv.pawns.values().filter(func(q): return q.alive).size()
 	print("RESULT alive=%d winner_hp=%.0f shots=%d hits=%d burned=%d boom=%d parcels=%d armed=%d tick avg=%.2fms max=%.1fms" % [alive, w.hp, sv.stats.shots, sv.stats.hits, sv.stats.burned, sv.stats.get("boom", 0), sv.stats.get("parcels", 0),
 		sv.pawns.values().filter(func(q): return q.slots[1][0] >= 0).size(), sv.stats.sum_ms / sv.stats.ticks, sv.stats.max_ms])
+	print("RESULT   salvos %d, stopped by shields %d" % [sv.stats.get("salvos", 0), sv.stats.get("blocked", 0)])
 	print("RESULT   lost without a fight: ", sv.stats.keys().filter(func(k): return k.begins_with("lost")).map(func(k): return [k, sv.stats[k]]))
 	left -= 1
 	sv.running = false

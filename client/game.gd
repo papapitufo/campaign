@@ -135,16 +135,45 @@ func on_event(kind: String, d: Array) -> void:
 		"hit":
 			hud.marker = 1.0
 			hud.marker_head = d[1]
-			play("kill" if d[2] else ("head" if d[1] else "hit"))
-			stats.hits += 1
+			hud.marker_stopped = d.size() > 3
+			if d.size() > 3: play("clang", -14.0)
+			else:
+				play("kill" if d[2] else ("head" if d[1] else "hit"))
+				stats.hits += 1
 		"hurt":
 			hud.hurt = 1.0
 			hud.hurt_from = d[1]
 			play("hurt")
 			controls.rumble(0.5, 0.7, 0.18)
+			if av and not d[2]: # somebody's doing: the robot shows it, and the view gives a little
+				var mid := av.global_position + Vector3(0, 1.15, 0)
+				var way: Vector3 = (mid - (d[1] + Vector3(0, 1.3, 0))).normalized()
+				var hard := clampf(d[0] / 60.0, 0.15, 1.0)
+				if way.length() > 0.5 and not av.gliding_now: shots._meet(av, mid + Vector3(randf_range(-0.16, 0.16), randf_range(-0.35, 0.30), 0).rotated(Vector3.UP, av.rotation.y), way, hard, false, false)
+				jolt_roll.y += (1.0 if randf() < 0.5 else -1.0) * (0.25 + 0.55 * hard)
+		"blocked":
+			play("clang", -5.0)
+			controls.rumble(0.25, clampf(0.35 + d[0] / 60.0, 0, 1), 0.10)
+			if av:
+				var to: Vector3 = (d[1] - av.global_position) * Vector3(1, 0, 1)
+				to = to.normalized() if to.length() > 0.1 else Rules.forward(yaw, 0)
+				shots._meet(av, av.global_position + Vector3(0, randf_range(0.8, 1.35), 0) + to * 0.45, -to, clampf(d[0] / 60.0, 0.15, 1.0), true, false)
+		"broke":
+			var a: Avatar = av if d[0] == mine else (others[d[0]].av if others.has(d[0]) else null)
+			if a and a.visible:
+				var ahead := Rules.forward(a.rotation.y, 0)
+				shots.shatter(a.global_position + Vector3(0, 1.05, 0) + ahead * 0.5, ahead, a.paint)
+				sound_at("shatter", a.global_position + Vector3.UP, 12, 90)
+			if d[0] == mine:
+				hud.say("SHIELD BROKEN", 1.6)
+				controls.rumble(0.8, 1.0, 0.25)
+		"rack":
+			var a: Avatar = av if d[0] == mine else (others[d[0]].av if others.has(d[0]) else null)
+			if a: a.rack_for = maxf(a.rack_for, 0.9)
+			if a and a.visible and d[0] != mine: sound_at("unfold", a.global_position + Vector3.UP, 5, 45)
 		"kill":
-			var gun: String = (Rules.BOMBS[d[2] - 100].name if d[2] < 104 else {110: "Run over", 111: "Burning car", 112: "Train", 113: "Delivery"}.get(d[2], "")) if d[2] >= 100 else (Rules.GUNS[d[2]].name if d[2] >= 0 else "")
-			hud.feed.append(["%s  >  %s   (%s)" % [names.get(d[0], "?"), names.get(d[1], "?"), gun] if d[0] != 0 else {112: "The train did not stop for %s", 113: "%s signed for a delivery with their head"}.get(d[2], "The Front took %s") % names.get(d[1], "?"), 6.0, Color(1.0, 0.72, 0.28) if mine in [d[0], d[1]] else Color(0.98, 0.94, 0.85)])
+			var gun: String = (Rules.BOMBS[d[2] - 100].name if d[2] < 100 + Rules.BOMBS.size() else {110: "Run over", 111: "Burning car", 112: "Train", 113: "Delivery"}.get(d[2], "")) if d[2] >= 100 else (Rules.GUNS[d[2]].name if d[2] >= 0 else "")
+			hud.feed.append(["%s caught their own %s" % [names.get(d[0], "?"), gun] if d[0] == d[1] else "%s  >  %s   (%s)" % [names.get(d[0], "?"), names.get(d[1], "?"), gun] if d[0] != 0 else {112: "The train did not stop for %s", 113: "%s signed for a delivery with their head"}.get(d[2], "The Front took %s") % names.get(d[1], "?"), 6.0, Color(1.0, 0.72, 0.28) if mine in [d[0], d[1]] else Color(0.98, 0.94, 0.85)])
 			if d[1] == mine:
 				hud.say("You placed #%d" % d[4], 5)
 				watch = d[0]
@@ -161,16 +190,23 @@ func on_event(kind: String, d: Array) -> void:
 				if not auto: hud.earned = record.gilded()
 			elif names.has(d[0]): hud.feed.append(["%s took the golden plating" % names[d[0]], 7.0, Color(1.0, 0.72, 0.28)])
 		"can":
-			if d[0] != mine: _can(d[1], d[2], d[3])
-			sound_at("throw", d[2], 6, 40)
+			if d[0] != mine or d[1] == Rules.RACK: _can(d[1], d[2], d[3])
+			sound_at("rocket" if d[1] == Rules.RACK else "throw", d[2], 14 if d[1] == Rules.RACK else 6, 160 if d[1] == Rules.RACK else 40, -3.0)
+			if d[1] == Rules.RACK and d[0] == mine:
+				controls.rumble(0.5, 0.35, 0.08)
+				jolt_back.y += 0.7
 		"boom":
-			for c in cans.duplicate():
-				if c[0].position.distance_to(d[1]) < 4.0 and c[3] == d[0]:
-					c[0].queue_free()
-					cans.erase(c)
-					break
+			var spent: Array = []
+			var near_ := 4.0 if d[0] != Rules.RACK else 14.0 # fast ones may have got further here
+			for c in cans:
+				if c[3] == d[0] and c[0].position.distance_to(d[1]) < near_:
+					near_ = c[0].position.distance_to(d[1])
+					spent = c
+			if not spent.is_empty():
+				spent[0].queue_free()
+				cans.erase(spent)
 			if d[0] != 1:
-				var big: float = {2: 0.65, 3: 1.6, 9: 1.35}.get(d[0], 1.0)
+				var big: float = {2: 0.65, 3: 1.6, 4: 0.55, 9: 1.35}.get(d[0], 1.0)
 				shots.explode(d[1], big)
 				scenery.noise_at(d[1], 34.0)
 				sound_at("boom", d[1], 30 * big, 320)
@@ -277,7 +313,7 @@ func _add_loot(k: int, type: int, at: Vector3) -> void:
 		m.position.y = 0.45
 		n.add_child(m)
 	else:
-		glow = {Rules.AMMO: Color(0.9, 0.35, 0.15), Rules.BALM: Color(0.3, 0.9, 0.4), Rules.PLATE: Color(0.3, 0.75, 1.0), Rules.KIT: Color(0.3, 1.0, 0.45), Rules.CORE: Color(1.0, 0.75, 0.2), Rules.GOLD: Color(1.0, 0.70, 0.16), Rules.FRAGS: Color(1.0, 0.2, 0.1), Rules.SMOKES: Color(0.8, 0.8, 0.85), Rules.SKIPS: Color(1.0, 0.45, 0.1), Rules.KETTLES: Color(1.0, 0.12, 0.05)}.get(type, Color(0.85, 0.5, 1.0))
+		glow = {Rules.AMMO: Color(0.9, 0.35, 0.15), Rules.BALM: Color(0.3, 0.9, 0.4), Rules.PLATE: Color(0.3, 0.75, 1.0), Rules.KIT: Color(0.3, 1.0, 0.45), Rules.CORE: Color(1.0, 0.75, 0.2), Rules.GOLD: Color(1.0, 0.70, 0.16), Rules.FRAGS: Color(1.0, 0.2, 0.1), Rules.SMOKES: Color(0.8, 0.8, 0.85), Rules.SKIPS: Color(1.0, 0.45, 0.1), Rules.KETTLES: Color(1.0, 0.12, 0.05), Rules.HORNETS: Color(1.0, 0.45, 0.1)}.get(type, Color(0.85, 0.5, 1.0))
 		n.add_child(Loot.model(type))
 	var disc := MeshInstance3D.new()
 	var t := TorusMesh.new()
@@ -316,10 +352,11 @@ func _take_snap(d: PackedFloat32Array) -> void:
 	snap = d
 	var g := 37 + int(d[16]) * 4
 	own = {"alive": d[3] > 0, "hp": d[12], "armor": d[13], "balms": int(d[14]), "kits": int(d[15]), "slot": int(d[16]), "gun": maxi(0, int(d[g])), "mag": int(d[g + 1]), "res": int(d[g + 2]), "fits": int(d[g + 3]), "reload_left": d[17], "heal_left": d[18], "kills": int(d[19]),
-		"bombs": [int(d[20]), int(d[21]), int(d[22]), int(d[23])], "bomb": int(d[24]), "car_hp": d[36], "guns": [], "slots": []}
+		"bombs": [int(d[20]), int(d[21]), int(d[22]), int(d[23]), int(d[66])], "shield": d[65], "bomb": int(d[24]), "car_hp": d[36], "guns": [], "slots": []}
 	for k in Rules.SLOTS:
 		own.guns.append(int(d[37 + k * 4]))
 		own.slots.append([int(d[37 + k * 4]), int(d[38 + k * 4]), int(d[39 + k * 4]), int(d[40 + k * 4])])
+	pawn.shield = own.shield
 	if own.slot != was_slot: # another weapon in hand: shots still on their way were the other one's
 		was_slot = own.slot
 		fired.clear()
@@ -407,16 +444,28 @@ func _physics_process(dt: float) -> void:
 			door_word.erase(k)
 	cool = maxf(0, cool - dt)
 	bloom = move_toward(bloom, 0, dt * 3)
-	if now < 0 or not own.get("alive", false): return
+	if now < 0: return
 	for c in cans.duplicate():
+		if c[1] == Vector3.ZERO and c[3] == Rules.RACK: # it has struck something: the bang is on its way
+			c[0].visible = false
+			c[2] = minf(c[2], 0.0) - dt
+			if c[2] < -1.0:
+				c[0].queue_free()
+				cans.erase(c)
+			continue
 		var n := Rules.lob(pawn, c[0].position, c[1], dt, c[3])
 		c[0].position = n[0]
 		c[1] = n[1]
-		c[0].rotate_x(n[1].length() * dt)
+		if c[3] == Rules.RACK:
+			if n[1].length() > 1.0:
+				c[0].basis = Shots._along(n[1])
+				shots.trail(n[0], n[1])
+		else: c[0].rotate_x(n[1].length() * dt)
 		c[2] -= dt
 		if c[2] < -1.0:
 			c[0].queue_free()
 			cans.erase(c)
+	if not own.get("alive", false): return
 	near_gun = 0
 	var near := 2.4
 	for k in loot:
@@ -432,7 +481,7 @@ func _physics_process(dt: float) -> void:
 			near_gun = 0
 	near_car = arena.cars.near(pawn.position) if near_gun == 0 and near_door < 0 and pawn.grounded and pawn.car < 0 else -1
 	var c := [Vector2.ZERO, 0]
-	if not paused: c = controls.drive() if pawn.car >= 0 else controls.sample(near_gun > 0 or near_car >= 0 or near_door >= 0, [0, 0, 0, 0] if pawn.busy() else own.bombs, own.bomb, own.guns, own.slot)
+	if not paused: c = controls.drive() if pawn.car >= 0 else controls.sample(near_gun > 0 or near_car >= 0 or near_door >= 0, [0, 0, 0, 0, 0] if pawn.busy() else own.bombs, own.bomb, own.guns, own.slot)
 	c[1] = int(c[1]) | Rules.HEFT * controls.heft
 	if pawn.gliding: c[0].x = 0.0 # sideways turns the sail instead, see _aim
 	seq += 1
@@ -463,6 +512,9 @@ func _physics_process(dt: float) -> void:
 		shake = maxf(shake, clampf(pawn.bump / 22.0, 0, 0.8))
 		pawn.bump = 0.0
 	if seq % 20 == 0: _find_cure()
+	if av and controls.winding == Rules.RACK and not pawn.busy():
+		if av.rack_for <= 0: play("unfold", -8.0)
+		av.rack_for = maxf(av.rack_for, 0.25)
 	arc.show_for(pawn, -1 if paused or pawn.busy() else controls.winding, yaw, pitch)
 	if seq % 8 == 0: can_climb = _climb_hint()
 	if int(c[1]) & ~pawn.prev & Rules.USE: _use_door(int(c[1]))
@@ -528,10 +580,15 @@ func _climb_hint() -> String:
 
 func _fire(b: int, pressed: int) -> void:
 	if pawn.busy(): return
+	if pawn.guarding:
+		cool = maxf(cool, 0.25)
+		return
 	var gun: Dictionary = own.stat
 	if pressed & (Rules.FRAG if own.bombs[own.bomb] > 0 else 0) or pressed & (Rules.SMOKE if own.bombs[1] > 0 else 0):
 		var kind: int = own.bomb if pressed & Rules.FRAG and own.bombs[own.bomb] > 0 else 1
-		_can(kind, Rules.throw_from(pawn), Rules.throw_speed(pawn, kind))
+		if kind == Rules.RACK: # they leave one by one, when the server says so
+			if av: av.rack_for = maxf(av.rack_for, 0.9)
+		else: _can(kind, Rules.throw_from(pawn, kind), Rules.throw_speed(pawn, kind))
 		cool = maxf(cool, 0.6)
 	if pressed & Rules.SWAP or (b / Rules.PICK) & 7: cool = 0.35
 	if pressed & Rules.RELOAD and own.mag < gun.mag and own.res > 0: play("reload")
@@ -603,9 +660,11 @@ func _show_shot(pid: int, a: Avatar, g: int, dir: Vector3) -> void:
 	shots.shoot(pid, gun, g % 16, from, dirs, a.global_basis.x, a.position.y, not (pid == mine and scoped))
 
 func _can(kind: int, from: Vector3, vel: Vector3) -> void:
-	var m := Loot.model(Rules.FRAGS + kind)
+	var m := Loot.model(Rules.bomb_loot(kind) if kind != Rules.RACK else -1)
+	if kind == Rules.RACK: Scenery.loose(m)
 	add_child(m)
 	m.position = from
+	if kind == Rules.RACK: m.basis = Shots._along(vel)
 	cans.append([m, vel, Rules.BOMBS[kind].fuse, kind])
 
 func _mail_landed(at: Vector3) -> void:
@@ -816,6 +875,8 @@ func _process(dt: float) -> void:
 		_seat(av, pawn.car, pawn.car_yaw)
 		av.rotation.z = -bank * 0.45 if pawn.gliding else 0.0
 		av.aiming = pawn.aiming
+		if pawn.guarding and not av.guarding: play("unfold", -3.0)
+		av.guarding = pawn.guarding
 		av.gild(own.get("armor", 0.0) > 100.0)
 		av.heft = pawn.heft
 		av.doing = 3 if pawn.car >= 0 else (1 if pawn.climb_left > 0 else (2 if pawn.on_ladder else 0))
@@ -861,6 +922,9 @@ func _others(dt: float) -> void:
 		o.car_yaw = lerp_angle(p[7], q[7], f)
 		if o.car >= 0: _seat(a, o.car, o.car_yaw)
 		a.aiming = q[4] & 8 != 0
+		var up: bool = q[4] & 131072 != 0
+		if up and not a.guarding: sound_at("unfold", o.pos + Vector3.UP, 5, 40)
+		a.guarding = up
 		a.gild(q[4] & 65536 != 0)
 		a.heft = (q[4] >> 7) & 3
 		a.doing = 3 if o.car >= 0 else (1 if q[4] & 32 else (2 if q[4] & 64 else 0))

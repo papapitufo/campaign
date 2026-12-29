@@ -76,6 +76,24 @@ static func load_all() -> void:
 		lp[1] = lerpf(lp[1], n, 0.02)
 		return tanh((n * exp(-t * 90.0) + lp[0] * exp(-t * 5.5) * 2.4 + sin(TAU * (34.0 * t + 2.2 * (1.0 - exp(-t * 14.0)))) * exp(-t * 4.0) * 1.1 + lp[1] * exp(-t * 1.6) * 2.6) * 1.6) * 0.95 * clampf((2.4 - t) * 3.0, 0, 1), false, 44100)
 	bank["fizz"] = make(2.6, func(t): return randf_range(-1, 1) * (1.0 - exp(-t * 30.0)) * exp(-t * 1.3) * 0.4)
+	var hiss := [0.0, 0.0]
+	bank["rocket"] = make(1.3, func(t): # a slap, then tearing air that thins out as it goes
+		var n := randf_range(-1, 1)
+		hiss[0] = lerpf(hiss[0], n, 0.08 + 0.5 * exp(-t * 3.2))
+		hiss[1] = lerpf(hiss[1], n, 0.03)
+		return tanh((n * exp(-t * 120.0) * 0.8 + sin(TAU * (95.0 * t - 20.0 * t * t)) * exp(-t * 16.0) * 0.8 + hiss[0] * exp(-t * 2.6) * 1.1 + hiss[1] * exp(-t * 2.0) * 1.8) * 1.3) * 0.75 * clampf((1.3 - t) * 4.0, 0, 1), false, 44100)
+	bank["unfold"] = make(0.34, func(t): # a servo and two catches
+		var c := 0.0
+		for q in [0.0, 0.17, 0.25]: if t > q: c += (sin(TAU * 1450 * (t - q)) * 0.4 + randf_range(-1, 1) * 0.6) * exp(-(t - q) * 90.0)
+		return (c * 0.6 + sin(TAU * (260.0 * t + 420.0 * t * t)) * 0.13 * clampf(t * 30, 0, 1) * clampf((0.26 - t) * 20, 0, 1)) * 0.6)
+	bank["clang"] = make(0.55, func(t): # a round stopped by thick plate
+		var c := randf_range(-1, 1) * exp(-t * 240.0) * 0.9
+		for q in [[412.0, 11.0, 0.5], [1130.0, 17.0, 0.34], [1874.0, 22.0, 0.26], [2951.0, 34.0, 0.18]]: c += sin(TAU * q[0] * t) * exp(-t * q[1]) * q[2]
+		return tanh(c) * 0.62)
+	bank["shatter"] = make(1.1, func(t):
+		var c := randf_range(-1, 1) * (exp(-t * 60.0) + 0.35 * exp(-t * 7.0))
+		for q in [[196.0, 6.0, 0.7], [523.0, 9.0, 0.45], [1377.0, 12.0, 0.3]]: c += sin(TAU * q[0] * t * (1.0 - 0.12 * t)) * exp(-t * q[1]) * q[2]
+		return tanh(c * 1.4) * 0.8 * clampf((1.1 - t) * 4.0, 0, 1))
 	bank["throw"] = make(0.16, func(t): return (sin(TAU * 1900 * t) * exp(-t * 60.0) + randf_range(-1, 1) * exp(-t * 28.0) * 0.4) * 0.4)
 	for k in 3: # supersonic crack and tearing air of a near miss
 		bank["whiz%d" % k] = make(0.22, func(t):

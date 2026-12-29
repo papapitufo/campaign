@@ -28,6 +28,8 @@ var offset := 0.0
 var synced := false
 var yaw := 0.0
 var pitch := 0.0
+var glance := Vector2.ZERO # how far the view is turned away from where the robot is heading, see _aim
+var peeking := false
 var seq := 0
 var pending: Array[PackedFloat32Array] = []
 var trace := {} # seq -> predicted position
@@ -875,6 +877,7 @@ func _process(dt: float) -> void:
 		_seat(av, pawn.car, pawn.car_yaw)
 		av.rotation.z = -bank * 0.45 if pawn.gliding else 0.0
 		av.aiming = pawn.aiming
+		av.glance = lerpf(av.glance, clampf(glance.x, -1.2, 1.2), 1 - exp(-dt * 14))
 		if pawn.guarding and not av.guarding: play("unfold", -3.0)
 		av.guarding = pawn.guarding
 		av.gild(own.get("armor", 0.0) > 100.0)
@@ -958,6 +961,16 @@ func _aim(dt: float, aiming: bool) -> void:
 			on_target = best < atan(0.45 / d)
 	if auto and not is_inf(bot_yaw): yaw = lerp_angle(yaw, bot_yaw, minf(1, dt * 10))
 	if paused: return
+	var free: bool = own.get("alive", false) and pawn.car < 0 and not aiming and not pawn.guarding and controls.winding < 0 and not controls.wheel and cool <= 0.0
+	peeking = controls.peek(dt, free)
+	if peeking: # the view turns, the robot goes on as it was
+		var about := controls.look(dt, false, 1.0)
+		glance = Vector2(clampf(glance.x + about.x, -2.9, 2.9), clampf(glance.y + about.y, -1.2 - pitch, 1.2 - pitch))
+		bank = lerpf(bank, controls.steer(dt) if pawn.gliding else 0.0, 1 - exp(-dt * 6))
+		yaw = wrapf(yaw - bank * 1.5 * dt, -PI, PI)
+		return
+	glance = glance.lerp(Vector2.ZERO, 1 - exp(-dt * (22.0 if aiming or controls.winding >= 0 else 11.0)))
+	if glance.length() < 0.002: glance = Vector2.ZERO
 	# gamepad only: the stick slows near an enemy, with a light pull while aiming
 	var pad := controls.using_pad and pull != Vector2.ZERO
 	var turn := controls.look(dt, aiming, (0.55 if pad else 1.0) * (3.0 / lens if scoped else 1.0))
@@ -996,6 +1009,8 @@ func _camera(dt: float, at: Vector3, alive: bool, aiming: bool) -> void:
 		cam.fov = rad_to_deg(2.0 * atan(tan(deg_to_rad(36.0)) / power))
 		back = 0.0
 	cam.near = 0.05
+	var turned := yaw + glance.x
+	var tipped := pitch + glance.y
 	if not alive and others.has(watch) and not others[watch].dead: at = others[watch].pos
 	elif not alive:
 		for k in others:
@@ -1005,7 +1020,7 @@ func _camera(dt: float, at: Vector3, alive: bool, aiming: bool) -> void:
 	dip = lerpf(dip, 0.0, 1 - exp(-dt * 5))
 	tread = lerpf(tread, (av.gait.sink.x if av and alive and av.trudge > 0 else 0.0) * (0.05 if aiming else [0.16, 0.36, 0.0][av.heft]), 1 - exp(-dt * 30)) # each step comes through, less so when aiming
 	var eye := at + Vector3(0, eye_h - dip * 0.6 + (0.0 if scoped else tread), 0)
-	var piv := eye + Basis(Vector3.UP, yaw) * Vector3(0.45, 0.05, 0)
+	var piv := eye + Basis(Vector3.UP, turned) * Vector3(0.45, 0.05, 0)
 	if pawn.car >= 0 and alive:
 		var k: Dictionary = Cars.KINDS[arena.cars.list[pawn.car].kind]
 		back = k.l * 1.5 + 2.6
@@ -1013,7 +1028,7 @@ func _camera(dt: float, at: Vector3, alive: bool, aiming: bool) -> void:
 		piv = eye
 		cam.fov = lerpf(72, 84, clampf(pawn.velocity.length() / 26.0, 0, 1))
 	if not pawn.ray(eye, piv).is_empty(): piv = eye
-	var f := Rules.forward(yaw, pitch)
+	var f := Rules.forward(turned, tipped)
 	if pawn.car >= 0 and alive: # something close behind: look down from higher up instead of from inside the car
 		var lift := 0.0
 		for q in [0.0, 0.3, 0.6, 0.95]:

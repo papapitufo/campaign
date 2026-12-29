@@ -23,6 +23,7 @@ An original online battle royale: 16 robots, two maps, and the Front, a wall of 
 | Repair | D-pad up | H |
 | Sprint | Click left stick | Shift |
 | Scope zoom | Click right stick | V |
+| Look around without turning | Click the right stick (again to stop), or hold it in | Hold Alt |
 | Fire the rockets, or throw the chosen canister | Hold RB to see the arc, release, B puts it away | Hold G (F for smoke), C puts it away |
 | Shield | Hold LB | Hold Ctrl or the side mouse button |
 | Next: rockets or another kind of canister | D-pad down | T |

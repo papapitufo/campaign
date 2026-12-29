@@ -657,6 +657,14 @@ func _process(dt: float) -> void:
 		_pad_axis(JOY_AXIS_LEFT_X, 0.0)
 		_pad_button(JOY_BUTTON_A, false)
 		_pad_axis(JOY_AXIS_RIGHT_X, 0.0)
+	if args.has("peek") and game.pawn: # runs on while the view goes round
+		var part := fmod(t, 8.0)
+		_pad_button(JOY_BUTTON_RIGHT_STICK, part > 1.0 and part < 1.15 or part > 5.0 and part < 5.15)
+		_pad_axis(JOY_AXIS_LEFT_X, 0.0)
+		_pad_axis(JOY_AXIS_LEFT_Y, -1.0)
+		_pad_axis(JOY_AXIS_RIGHT_X, 0.8 if game.peeking and game.glance.x > -1.5 else 0.0)
+		for b in [JOY_BUTTON_RIGHT_SHOULDER, JOY_BUTTON_A, JOY_BUTTON_B, JOY_BUTTON_X]: _pad_button(b, false)
+		if fmod(part, 1.0) < dt: print("PEEK %.0f heading %.0f view %.0f speed %.1f peeking %s" % [part, rad_to_deg(game.yaw), rad_to_deg(game.yaw + game.glance.x), Vector2(game.pawn.velocity.x, game.pawn.velocity.z).length(), game.peeking])
 	if args.has("big") and t < 1: get_window().size = Vector2i(1600, 900)
 	if args.has("bench"): # same 3D pixel load as a 1920x1080 screen, whatever the window size
 		var vp := get_viewport()

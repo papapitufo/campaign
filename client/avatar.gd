@@ -66,6 +66,7 @@ var guard: Node3D # the shield, and its wings
 var wings: Array[Node3D] = []
 var folded: Node3D # the same thing packed away on the forearm
 var guarding := false
+var glance := 0.0 # the head turned aside to look around
 var guard_out := 0.0
 var gliding_now := false
 var guard_give := Vector2.ZERO # pushed back by what it stops
@@ -664,6 +665,7 @@ func show_state(vel: Vector3, facing: float, tilt: float, grounded: bool, glidin
 	gaze = gaze * Quaternion(Vector3.RIGHT, 0.45 * rock.x - 0.05 * brace)
 	if jar.length() > 0.002: gaze = Quaternion(jar.normalized(), minf(jar.length() * 1.3, 0.7)) * gaze
 	if nod.length() > 0.002: gaze = Quaternion(nod.normalized(), minf(nod.length(), 0.6)) * gaze
+	if absf(glance) > 0.01: gaze = Quaternion(Vector3.UP, glance) * gaze
 	if not alive: gaze = pose.turn[Motion.HEAD]
 	part.head.transform = Transform3D(Basis(gaze), neck)
 	# --- legs

@@ -149,7 +149,7 @@ func _compass() -> void:
 	var mid := Vector2(size.x / 2, 34)
 	var half := 300.0
 	var per := half / deg_to_rad(68.0)
-	var put := func(bearing: float) -> float: return angle_difference(g.yaw, bearing) * -per # yaw grows to the left
+	var put := func(bearing: float) -> float: return angle_difference(g.yaw + g.glance.x, bearing) * -per # yaw grows to the left
 	for k in 24:
 		var x: float = put.call(-k * TAU / 24.0)
 		if absf(x) > half: continue
@@ -194,6 +194,9 @@ func _draw_map() -> void:
 	if g.scenery == null: return
 	var c := func(p: Vector3) -> Vector2: return Vector2(p.x + Rules.HALF, p.z + Rules.HALF) / (Rules.HALF * 2) * over.size
 	var at: Vector2 = c.call(g.focus_pos())
+	if g.glance != Vector2.ZERO: # which way the view is turned
+		var see := Vector2(-sin(g.yaw + g.glance.x), -cos(g.yaw + g.glance.x))
+		over.draw_colored_polygon(PackedVector2Array([at, at + see.rotated(-0.55) * 30, at + see.rotated(0.55) * 30]), Color(INK, 0.35))
 	var f := Vector2(-sin(g.yaw), -cos(g.yaw))
 	var s := Vector2(-f.y, f.x)
 	over.draw_colored_polygon(PackedVector2Array([at + f * 11, at - f * 6 + s * 7, at - f * 6 - s * 7]), GOLD)
@@ -248,7 +251,7 @@ func _draw() -> void:
 		_rim(Color(0.85, 0.04, 0.0, hurt * 0.7))
 		var d: Vector3 = hurt_from - g.focus_pos()
 		if d.length() > 1:
-			var a: float = atan2(d.x, -d.z) + g.yaw
+			var a: float = atan2(d.x, -d.z) + g.yaw + g.glance.x
 			draw_arc(mid, 150, a - PI / 2 - 0.3, a - PI / 2 + 0.3, 16, Color(1, 0.2, 0.1, hurt), 7, true)
 	if not report.is_empty(): _report()
 	if not o.get("alive", false):
@@ -260,7 +263,7 @@ func _draw() -> void:
 		var r := size.y * 0.455
 		text(mid + Vector2(r * 0.40, r * 0.52), "%dx%s" % [int(g.power), ("   right stick click" if g.controls.using_pad else "   V") if o.stat.get("scope", []).size() > 1 else ""], 22)
 		text(mid + Vector2(r * 0.40, r * 0.52 + 30), "%d m" % roundi(g.reach) if g.reach > 0 else "-- m", 26)
-	elif not g.pawn.busy():
+	elif not g.pawn.busy() and g.glance.length() < 0.05: # no sights while looking elsewhere
 		var gap: float = 6.0 + g.bloom * 9.0
 		var c := Color(1.0, 0.42, 0.25) if g.on_target else INK
 		for d in [Vector2.UP, Vector2.DOWN, Vector2.LEFT, Vector2.RIGHT]:
@@ -294,8 +297,10 @@ func _draw() -> void:
 	elif o.hp < 75 and o.heal_left <= 0 and not g.cure.is_empty():
 		tip = "No repair cells left. Follow the green cross, %d m" % roundi(g.cure.far)
 		tint = LEAF
+	elif g.controls.peeking: tip = "Looking around   [Right stick click] back"
 	elif not g.controls.guarded and g.now > 0: tip = "Hold [%s]  Shield" % ("LB" if pad else "Ctrl")
 	elif not g.controls.racked and o.bomb == Rules.RACK and o.bombs[Rules.RACK] > 0: tip = "Hold [%s]  Rockets from your back" % ("RB" if pad else "G")
+	elif not g.controls.peeked and g.now > 20 and g.now < 90: tip = "[%s]  Look around as you run" % "Right stick click" if pad else "Hold [Alt]  Look around as you run"
 	elif g.can_climb != "": tip = "[%s]  %s" % ["A" if pad else "Space", g.can_climb]
 	_prompt(Vector2(mid.x, size.y - 150 if g.pawn.car < 0 else size.y - 226), tip, tint)
 

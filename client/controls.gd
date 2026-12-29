@@ -2,7 +2,7 @@ class_name Controls
 extends RefCounted
 # Reads whichever gamepad is connected, plus keyboard and mouse.
 # Pad: left stick move, right stick look, RT fire, LT aim, A jump, B crouch, X pick up / reload,
-# Y tap swap, hold for the weapon wheel, L3 sprint, R3 scope zoom, D-pad up heal, left / right next weapon, down next canister, Menu pause.
+# Y tap swap, hold for the weapon wheel, L3 sprint, R3 look around (scope zoom while aiming), D-pad up heal, left / right next weapon, down next canister, Menu pause.
 # RB: hold to aim the chosen canister or the rockets; release to throw, B cancels. LB: hold for the shield. Gliding: left stick turns, right stick dives.
 # Driving: RT go, LT brake and reverse, left stick steers, A handbrake, X gets out.
 var sens := 1.0
@@ -116,6 +116,24 @@ func steer(dt: float) -> float:
 
 func zoom_pressed() -> bool:
 	return edge("zoom", button(JOY_BUTTON_RIGHT_STICK) or key(KEY_V))
+
+# Looking around without turning: hold the right stick in, or click it once to start and once to stop. Alt on a keyboard.
+var peeking := false
+var peek_for := 0.0
+var peeked := false # has found it
+func peek(dt: float, allowed: bool) -> bool:
+	var down := button(JOY_BUTTON_RIGHT_STICK)
+	if edge("peek", down) and allowed:
+		peeking = not peeking
+		peek_for = 0.0
+	if down: peek_for += dt
+	elif peek_for > 0.35: # it was held, not clicked
+		peeking = false
+		peek_for = 0.0
+	if not allowed: peeking = false
+	var on := allowed and (peeking or key(KEY_ALT))
+	peeked = peeked or on
+	return on
 
 func choose(n: int) -> void:
 	pick_n = n

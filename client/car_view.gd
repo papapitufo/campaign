@@ -160,6 +160,7 @@ func _wear(now: int) -> void: # 0 sound, 1 smoking, 2 burnt out
 	smoke.mesh = q
 	smoke.amount = 16 if now == 1 else 34
 	smoke.lifetime = 1.8 if now == 1 else 2.6
+	smoke.preprocess = smoke.lifetime # all of them already on their way: those still to come are drawn as black discs
 	smoke.direction = Vector3.UP
 	smoke.spread = 14
 	smoke.gravity = Vector3(0.4, 1.2, 0.2)

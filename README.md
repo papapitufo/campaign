@@ -1,12 +1,48 @@
 # Campaign
-An original online battle royale: 16 robots, two maps, and the Front, a wall of burning static that closes in until one is left.
+An original online battle royale: 16 robots, two maps, and the Front, a wall of burning static that closes in until one is left. Made with [Godot 4.8](https://godotengine.org). It is a work in progress.
 
-**Maps** (choose in the menu): *The Harbour*, a gritty alien port that differs every match, and *Meridian*, a sunny take on Midtown Manhattan from Central Park to 34th Street, squeezed to match size. Its street plan and building heights come from New York City's open data (`art/midtown/bake.py`); names and shops are invented.
+![Looking out over Meridian from a tower](docs/shot1.jpg)
 
-**Play:** double-click `Play Campaign.command`.
+| | |
+|---|---|
+| ![Running past the cherry trees](docs/shot2.jpg) | ![The bridge in the park](docs/shot3.jpg) |
+| ![A street in Meridian](docs/shot4.jpg) | ![Through the scope](docs/shot5.jpg) |
 
-**Fresh clone:** download Godot 4.8 from godotengine.org, put `Godot.app` in `.tools/` (not in the repo), then run `.tools/Godot.app/Contents/MacOS/Godot --headless --path . --import` once.
+**Jump to:** [Play it](#play-it) · [Play with others](#play-with-others) · [Controls](#controls) · [How the video was made](#how-the-video-was-made) · [How the game works](#how-the-game-works) · [License](#license)
 
+**The maps:** *The Harbour*, a gritty alien port that differs every match, and *Meridian*, a sunny take on Midtown Manhattan from Central Park to 34th Street, squeezed to match size. Its street plan and building heights come from New York City's open data (`art/midtown/bake.py`); names and shops are invented.
+
+## Play it
+There is no ready-made download yet, so you run it from the source. It is built and tested on a Mac mini M4; Windows should work but has not been tried on a real PC.
+
+1. Download **Godot 4.8**, the standard version, from [godotengine.org](https://godotengine.org/download). On a Mac, put it in Applications.
+2. Get the project (several hundred MB): `git clone --depth 1 https://github.com/papapitufo/campaign.git`
+3. Start it:
+   - **Mac:** double-click `Play Campaign.command`.
+   - **Windows:** open Godot, choose *Import*, pick `project.godot` in the folder, wait until the files are imported, then press F5.
+4. Choose *Play against bots*.
+
+The first start takes several minutes: the files are imported, then the graphics are prepared. After that it is quick. A gamepad is best, keyboard and mouse work too. If it runs slowly, set *Settings → Graphics* to *Fast*.
+
+## Play with others
+Up to 16 players, everyone for themselves; bots fill the empty places. **Everybody needs the same version of the project**, so all of you should run `git pull` first.
+
+One person hosts by choosing **Host for friends**. The others type the host's address in the menu and choose **Join friend**. Those who arrive in the first 45 seconds restart the match with everybody in it; later ones watch until the next. When the host leaves, the match ends.
+
+| Where your friends are | What address they type | What the host does |
+|---|---|---|
+| **Same home or network** | The one the game shows the host, such as 192.168.1.20 | Allow incoming connections if the computer asks |
+| **Somewhere else, the simple way** | The host's [Tailscale](https://tailscale.com) address, which starts with 100. | Everybody installs Tailscale and joins the same private network, or the host shares their computer with them. Nothing is opened to the internet |
+| **Somewhere else, without extra programs** | The host's public address | Forward **UDP port 7777** to the host's computer in the router |
+| **A server that is always on** | The server's address | Follow [`deploy/README.md`](deploy/README.md), which also explains how to build apps to hand out |
+
+So far this has been tested with two copies of the game on one Mac, joining through its network address, and with simulated lag. It has not been tried between separate homes yet; please open an issue with what you find.
+
+**Good to know before you open it to the internet:** there is no password and traffic is not encrypted, so anyone who has the address can join. Share it only with people you trust, and close the port when you are done. The server decides everything that happens and checks what players send, but it has not been hardened against attacks.
+
+A server without a window, on any computer: `Godot --headless --path . -- server port=7777 bots=0 map=2` (bots: 0 easy, 1 normal, 2 hard; map: 0 Harbour, 1 Meridian, 2 in turn).
+
+## Controls
 | Action | Gamepad | Keyboard / mouse |
 |---|---|---|
 | Move / look | Left stick / right stick | WASD / mouse |
@@ -34,6 +70,20 @@ An original online battle royale: 16 robots, two maps, and the Front, a wall of 
 
 Ammunition, repair cells, armour, canisters and attachments are picked up by walking over them; attachments fit themselves to the gun in your hands first.
 
+## How the video was made
+Every picture comes out of the real game; nothing is drawn or generated afterwards except the titles. The scenes are staged: scripts hold the controls instead of a person.
+
+1. **One clock.** [`tests/film.gd`](tests/film.gd) runs the server and one player inside the same program, on a clock that only moves when a picture is finished. A slow picture takes longer to make but never stutters.
+2. **Actors.** `Hands` presses the player's buttons, `Actor` plays the opponents. The robots still move, shoot and get hit by the game's own rules.
+3. **Cameras.** Some shots are the player's own view, others a free camera on a path. Each scene is a short function at the end of the file.
+4. **Filming.** Godot's movie mode writes 60 pictures a second with sound at 2560x1440. The game prints which pictures are worth keeping.
+5. **Cutting.** [`tools/film/edit.py`](tools/film/edit.py) has `ffmpeg` cut the scenes to the exact picture, balance the sound scene by scene and lay the titles over it: 3600 pictures, 60 seconds.
+
+Make it yourself, on a Mac (needs `ffmpeg`, and Python with Pillow): `tools/film/make.sh trailer.mp4 1080`
+
+The game and the filming scripts were written together with [Claude Code](https://claude.com/claude-code).
+
+## How the game works
 **Health:** repair cells (+45) and the rarer repair kits (full) stand under a green light and show as green crosses on the map. When you are hurt with none left, a green cross points to the nearest. The kit is used when health is 45 or less, or when there are no cells.
 
 **Canisters:** Frag (23 m throw) · Smoke · Skipper (over 50 m, bursts on contact) · Kettle (10 m, huge blast: throw it and run).
@@ -80,13 +130,8 @@ Ammunition, repair cells, armour, canisters and attachments are picked up by wal
 
 **First launch:** on a computer that has never run the game, preparing the graphics takes a minute or two; the game says so, and the match waits (a player counts as ready once their picture moves, `Game.warming`). Keep `shader_baker/enabled` on for the macOS export, and export it with a window (not `--headless`): without it most first launches crashed or hung in Apple's shader compiler; with it 9 of 10 worked, and starting again was enough for the tenth. Since the new plants and cars it also needs `min_macos_version_arm64` at 14.0 or later: at 13.0 the main shaders cannot be prepared in advance and a first launch crashed; at 14.0 six of six worked, in about two minutes each.
 
-**With friends:** choose "Host for friends". Same network: they enter the address shown. Over the internet: forward UDP port 7777 or run a server:
-`Godot --headless --path . -- server port=7777 bots=0 map=2` (bots: 0 easy, 1 normal, 2 hard; map: 0 Harbour, 1 Meridian, 2 in turn).
-
 **Layout:** `shared/` rules, movement, map · `server/` match and bots · `client/` prediction, input, robots, HUD · `tests/`.
 Numbers to tune (guns) are in `shared/rules.gd`, wall timing in `shared/zone.gd`. The server and every client need the same version.
-
-**Over the internet and other computers:** see `deploy/README.md`.
 
 **Tests**
 - Doors, stairs and walkways: `Godot --headless --path . -s res://tests/walk.gd [-- map=1]`
@@ -100,6 +145,7 @@ Numbers to tune (guns) are in `shared/rules.gd`, wall timing in `shared/zone.gd`
 - Bot matches: `Godot --headless --path . --fixed-fps 60 -s res://tests/bot_match.gd`
 - Autopilot through gamepad events: `Godot --path . -- solo auto [drive] [handy] [fall] secs=60 [lag=100 loss=2] [shots=/dir] [bench]`
 - Any spot in Meridian: `Godot --path . res://tests/city.tscn -- shots=/dir "eye=x,y,z,tx,ty,tz;..."`
+- Film scenes for a trailer (smooth on any machine, scenes are the functions at the end of the script): `Godot --path . --write-movie out.avi --fixed-fps 60 res://tests/film.tscn -- take=jump`
 - Hostile client: `Godot --headless --path . -- cheat port=N` against a running server
 
 `world/sample.*`, `client/character.gd`, `client/walker.gd` and most of `assets/` belong to the earlier shipwreck graphics study and are not used by the game.
@@ -117,3 +163,12 @@ Numbers to tune (guns) are in `shared/rules.gd`, wall timing in `shared/zone.gd`
 - The first robots, the violet world and the solid-block harbour are kept in `art/old/`.
 
 **Firing:** sounds are built by `art/sound/guns.py` from the dry recordings in `art/sound/dry` (close by, streets away, echo); `client/sounds.gd` mixes them (`_mixer`, `level`), `Game._report` picks what is heard from where. Recoil is a set of springs in `client/avatar.gd` (`fired`, `struck`), its strength from `Avatar.shove`; the player's view jumps and settles where the old recoil would have left it, so gun balance is unchanged. Tests: `tests/recoil.tscn` (strips and measurements), `tests/loud.tscn` (records the mixer's output), `tests/range.tscn -- kick`.
+
+## License
+The code is under the [MIT license](LICENSE): use it, change it, share it, and keep the notice.
+
+**Not everything in this repository is MIT.** The models, textures, sounds and fonts made by others keep their own licenses, listed one by one in [`ASSETS.md`](ASSETS.md). Most are CC0. Some clothes and hair of the townspeople are **CC BY**: if you pass them on, name their makers (`assets/credits.txt` is ready to use). The Barlow Condensed font is under the SIL Open Font License, and the Terrain3D add-on is MIT with its own notice.
+
+Shop names in Meridian are parodies. Campaign is not connected with, or endorsed by, any real brand, or by the City of New York.
+
+Made by [Robi Moller](https://www.robimoller.com).

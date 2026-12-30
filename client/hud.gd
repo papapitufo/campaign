@@ -6,6 +6,7 @@ var map := TextureRect.new()
 var over := Control.new()
 var lens := ColorRect.new()
 var feed: Array = [] # [text, time left]
+var bare := false # for films: sights, scope and hits, nothing else
 var marker := 0.0
 var marker_head := false
 var marker_stopped := false # by a shield
@@ -85,7 +86,8 @@ func _process(dt: float) -> void:
 	map.position = Vector2(size.x - 282, 32)
 	over.position = map.position
 	over.size = map.size
-	map.visible = g.scenery != null
+	map.visible = g.scenery != null and not bare
+	over.visible = not bare
 	if g.scenery:
 		map.texture = g.scenery.map_image
 		map.material.set_shader_parameter("painted", 1.0 if g.scenery.town else 0.0)
@@ -224,6 +226,25 @@ func _draw_map() -> void:
 		over.draw_polyline(PackedVector2Array([p + Vector2(0, -8) * k, p + Vector2(8, 0) * k, p + Vector2(0, 8) * k, p + Vector2(-8, 0) * k, p + Vector2(0, -8) * k]), DIM, 2)
 	over.draw_rect(Rect2(Vector2.ZERO, over.size), Color(DIM, 0.85), false, 4)
 
+# The cross, the numbers in the scope and the mark of a hit
+func _sights(o: Dictionary, mid: Vector2) -> void:
+	if g.scoped:
+		var r := size.y * 0.455
+		text(mid + Vector2(r * 0.40, r * 0.52), "%dx%s" % [int(g.power), ("   right stick click" if g.controls.using_pad else "   V") if o.stat.get("scope", []).size() > 1 else ""], 22)
+		text(mid + Vector2(r * 0.40, r * 0.52 + 30), "%d m" % roundi(g.reach) if g.reach > 0 else "-- m", 26)
+	elif not g.pawn.busy() and g.glance.length() < 0.05: # no sights while looking elsewhere
+		var gap: float = 6.0 + g.bloom * 9.0
+		var c := Color(1.0, 0.42, 0.25) if g.on_target else INK
+		for d in [Vector2.UP, Vector2.DOWN, Vector2.LEFT, Vector2.RIGHT]:
+			draw_line(mid + d * (gap - 1), mid + d * (gap + 10), Color(0, 0, 0, 0.45), 4)
+			draw_line(mid + d * gap, mid + d * (gap + 9), c, 2)
+		draw_circle(mid, 1.7, c)
+	if marker > 0:
+		var c := Color(SEA, marker) if marker_stopped else Color(1, 0.35, 0.2, marker) if marker_head else Color(1, 1, 1, marker)
+		var grow := 10.0 + (1.0 - marker) * 5.0
+		for d in [Vector2(1, 1), Vector2(-1, 1), Vector2(1, -1), Vector2(-1, -1)]: draw_line(mid + d * grow, mid + d * (grow + 10), c, 3)
+		if marker_stopped: draw_arc(mid, grow + 12, PI * 1.15, PI * 1.85, 14, c, 4, true) # it hit a shield
+
 func _draw() -> void:
 	if g.scenery == null: return
 	var mid := size / 2
@@ -232,6 +253,9 @@ func _draw() -> void:
 		_rim(Color(1.0, 0.24, 0.03, 0.75 + 0.2 * sin(g.now * 9.0)))
 		text(Vector2(0, size.y * 0.17), "BEHIND THE FRONT", 38, HOT, HORIZONTAL_ALIGNMENT_CENTER, size.x, true)
 		text(Vector2(0, size.y * 0.17 + 36), "get back inside, %d m" % ceili(g.burn), 25, INK, HORIZONTAL_ALIGNMENT_CENTER, size.x)
+	if bare:
+		if o.get("alive", false): _sights(o, mid)
+		return
 	if not (g.controls.wheel and o.get("alive", false)) and not g.scoped: _compass()
 	_match(o)
 	var y := 392.0
@@ -259,22 +283,7 @@ func _draw() -> void:
 		return
 	if o.hp < 30: _rim(Color(0.7, 0.03, 0.0, 0.20 + 0.10 * sin(g.now * 5.0)))
 	_marks(o)
-	if g.scoped:
-		var r := size.y * 0.455
-		text(mid + Vector2(r * 0.40, r * 0.52), "%dx%s" % [int(g.power), ("   right stick click" if g.controls.using_pad else "   V") if o.stat.get("scope", []).size() > 1 else ""], 22)
-		text(mid + Vector2(r * 0.40, r * 0.52 + 30), "%d m" % roundi(g.reach) if g.reach > 0 else "-- m", 26)
-	elif not g.pawn.busy() and g.glance.length() < 0.05: # no sights while looking elsewhere
-		var gap: float = 6.0 + g.bloom * 9.0
-		var c := Color(1.0, 0.42, 0.25) if g.on_target else INK
-		for d in [Vector2.UP, Vector2.DOWN, Vector2.LEFT, Vector2.RIGHT]:
-			draw_line(mid + d * (gap - 1), mid + d * (gap + 10), Color(0, 0, 0, 0.45), 4)
-			draw_line(mid + d * gap, mid + d * (gap + 9), c, 2)
-		draw_circle(mid, 1.7, c)
-	if marker > 0:
-		var c := Color(SEA, marker) if marker_stopped else Color(1, 0.35, 0.2, marker) if marker_head else Color(1, 1, 1, marker)
-		var grow := 10.0 + (1.0 - marker) * 5.0
-		for d in [Vector2(1, 1), Vector2(-1, 1), Vector2(1, -1), Vector2(-1, -1)]: draw_line(mid + d * grow, mid + d * (grow + 10), c, 3)
-		if marker_stopped: draw_arc(mid, grow + 12, PI * 1.15, PI * 1.85, 14, c, 4, true) # it hit a shield
+	_sights(o, mid)
 	if g.controls.wheel:
 		_wheel(o)
 		return

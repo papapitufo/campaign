@@ -8,7 +8,7 @@ var rounds: Array = [] # [position, velocity, metres flown, shooter, pellet?, al
 var bits := {} # batch name -> live particles [position, velocity, age, life, size, growth, colour, gravity, basis, floor]
 var wisp := 0.0
 var pools := {} # batch name -> MultiMesh
-const CAP := {"streak": 520, "smoke": 420, "flash": 60, "brass": 60, "mark": 90, "clod": 160}
+const CAP := {"streak": 520, "smoke": 420, "flash": 60, "brass": 60, "mark": 90, "clod": 160, "fume": 260}
 
 func _ready() -> void:
 	Crater.prepare() # now, not at the first landing
@@ -23,6 +23,9 @@ func _ready() -> void:
 	fire.shader = load("res://world/shaders/muzzle.gdshader")
 	_pool("flash", QuadMesh.new(), fire)
 	_pool("smoke", QuadMesh.new(), _card())
+	var fume := _card() # of explosions: gives its own light, or it is black where it is thickest
+	fume.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_pool("fume", QuadMesh.new(), fume)
 	var brass := Kit.tube(0.006, 0.006, 0.034, 8)
 	var bm := StandardMaterial3D.new()
 	bm.albedo_color = Color(0.80, 0.56, 0.22)
@@ -110,7 +113,7 @@ func shoot(shooter: int, gun: Dictionary, g: int, from: Vector3, dirs: Array, si
 
 func explode(at: Vector3, big := 1.0) -> void:
 	for k in 5: _bit("flash", at + _rand() * 0.6 * big + Vector3.UP * 0.6, Vector3.ZERO, randf_range(0.08, 0.16), 1.0, 0.0, Color(randf(), 0.0, 0.0, 1.0), 0.0, Basis.from_scale(Vector3.ONE * randf_range(3.0, 5.5) * big))
-	for k in int(26 * big): _bit("smoke", at + _rand() * 0.8 * big, _rand() * 5.0 + Vector3.UP * randf_range(1.0, 5.0), randf_range(1.4, 3.4), 1.3 * big, randf_range(1.2, 2.4), Color(0.24, 0.21, 0.18, 0.85))
+	for k in int(26 * big): _bit("fume", at + _rand() * 0.8 * big, _rand() * 5.0 + Vector3.UP * randf_range(1.0, 5.0), randf_range(1.2, 3.0), 1.2 * big, randf_range(1.2, 2.4), Color(0.17, 0.145, 0.125, 0.62).lightened(randf_range(0.0, 0.12)))
 	for k in 60: _bit("streak", at + Vector3.UP * 0.2, (_rand() + Vector3.UP * 0.7).normalized() * randf_range(6.0, 22.0), randf_range(0.25, 0.8), 0.022, 0.0, Color(3.0, 1.5, 0.4, 1.0), GRAVITY)
 	var l := OmniLight3D.new()
 	l.light_color = Color(1.0, 0.62, 0.28)
@@ -296,7 +299,7 @@ func _process(dt: float) -> void:
 			if n == "brass" and p[0].y < p[9] + 0.02:
 				p[0].y = p[9] + 0.02
 				p[1] = Vector3(p[1].x * 0.4, absf(p[1].y) * 0.3, p[1].z * 0.4)
-			elif n == "smoke": p[1] *= exp(-dt * 2.0)
+			elif n == "smoke" or n == "fume": p[1] *= exp(-dt * 2.0)
 			elif n == "clod":
 				if p[0].y < p[9] + p[4] * 0.5:
 					p[0].y = p[9] + p[4] * 0.5
@@ -314,8 +317,11 @@ func _process(dt: float) -> void:
 				b = _along(p[1]) * Basis.from_scale(Vector3(p[4], p[4], p[1].length() * 0.022))
 				c.a *= 1 - f
 			else:
-				b = b * Basis.from_scale(Vector3.ONE * (p[4] + p[5] * (p[2] if n == "smoke" else 0.0)))
+				b = b * Basis.from_scale(Vector3.ONE * (p[4] + p[5] * (p[2] if n == "smoke" or n == "fume" else 0.0)))
 				if n == "smoke" or n == "flash": c.a *= 1 - f
+				elif n == "fume":
+					c = Color(2.2, 0.95, 0.22, c.a).lerp(c, smoothstep(0.02, 0.26, f))
+					c.a *= 1 - f
 				elif n == "clod": b = b * Basis.from_scale(Vector3.ONE * clampf((1 - f) * 5, 0.01, 1))
 				elif n == "mark": c.a *= clampf((1 - f) * 4, 0, 1)
 			mm.set_instance_transform(k, Transform3D(b, p[0]))

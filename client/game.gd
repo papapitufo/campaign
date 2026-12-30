@@ -119,7 +119,8 @@ func _ready() -> void:
 	echo.bus = "Guns"
 	add_child(echo)
 
-func clock() -> float: return Time.get_ticks_usec() / 1e6
+var film_clock := -1.0 # set by tests/film.gd, which draws every picture in its own time
+func clock() -> float: return Time.get_ticks_usec() / 1e6 if film_clock < 0.0 else film_clock
 
 func on_event(kind: String, d: Array) -> void:
 	match kind:

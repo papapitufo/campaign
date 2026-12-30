@@ -89,12 +89,12 @@ func start_match() -> void:
 	for i in Rules.MAX_PLAYERS:
 		var p := Pawn.new()
 		p.id = i + 1
-		p.look = i % 3 if p.peer == 0 else people[p.peer][1]
-		p.paint = (i * 5 + 1) % (Rules.PAINTS - 1) if p.peer == 0 else people[p.peer][2]
 		if i < roster.size():
 			p.peer = roster[i]
 			p.title = people[p.peer][0]
 		else: p.title = NAMES[i]
+		p.look = i % 3 if p.peer == 0 else people[p.peer][1]
+		p.paint = (i * 5 + 1) % (Rules.PAINTS - 1) if p.peer == 0 else people[p.peer][2]
 		var a := turn + i * TAU / Rules.MAX_PLAYERS
 		add_child(p)
 		p.arena = arena

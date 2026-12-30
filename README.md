@@ -13,8 +13,15 @@ An original online battle royale: 16 robots, two maps, and the Front, a wall of 
 **The maps:** *The Harbour*, a gritty alien port that differs every match, and *Meridian*, a sunny take on Midtown Manhattan from Central Park to 34th Street, squeezed to match size. Its street plan and building heights come from New York City's open data (`art/midtown/bake.py`); names and shops are invented.
 
 ## Play it
-There is no ready-made download yet, so you run it from the source. It is built and tested on a Mac mini M4; Windows should work but has not been tried on a real PC.
+**[Download the game](https://github.com/papapitufo/campaign/releases/latest)** for Mac (Apple silicon, macOS 14 or later) or Windows (64-bit). Unpack it, open Campaign, choose *Play against bots*.
 
+It is not signed with a paid developer account, so the computer warns you the first time:
+- **Mac:** open it once and choose *Done*, then *System Settings → Privacy & Security → Open Anyway*.
+- **Windows:** *More info*, then *Run anyway*.
+
+The first match takes a few minutes to prepare; after that it is quick. A gamepad is best, keyboard and mouse work too. If it runs slowly, set *Settings → Graphics* to *Fast*. It is built and tested on a Mac mini M4; the Windows version has not been tried on a real PC yet, so please open an issue with how it goes.
+
+### Run it from the source
 1. Download **Godot 4.8**, the standard version, from [godotengine.org](https://godotengine.org/download). On a Mac, put it in Applications.
 2. Get the project (several hundred MB): `git clone --depth 1 https://github.com/papapitufo/campaign.git`
 3. Start it:
@@ -22,10 +29,10 @@ There is no ready-made download yet, so you run it from the source. It is built 
    - **Windows:** open Godot, choose *Import*, pick `project.godot` in the folder, wait until the files are imported, then press F5.
 4. Choose *Play against bots*.
 
-The first start takes several minutes: the files are imported, then the graphics are prepared. After that it is quick. A gamepad is best, keyboard and mouse work too. If it runs slowly, set *Settings → Graphics* to *Fast*.
+The first start takes several minutes, because the files are imported.
 
 ## Play with others
-Up to 16 players, everyone for themselves; bots fill the empty places. **Everybody needs the same version of the project**, so all of you should run `git pull` first.
+Up to 16 players, everyone for themselves; bots fill the empty places. **Everybody needs the same version**: the same download, or the same state of the source. Mac and Windows are meant to play together.
 
 One person hosts by choosing **Host for friends**. The others type the host's address in the menu and choose **Join friend**. Those who arrive in the first 45 seconds restart the match with everybody in it; later ones watch until the next. When the host leaves, the match ends.
 

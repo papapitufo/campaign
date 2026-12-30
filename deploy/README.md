@@ -15,4 +15,4 @@ Friends type the machine's address in the menu and choose "Join friend". Stop it
 **What friends need:** a Mac with macOS 14 or later, or a 64-bit Windows PC.
 
 **First start:** the builds are not signed by Apple or Microsoft, so both systems warn about an unknown developer.
-On a Mac: right-click the app, then Open. On Windows: "More info", then "Run anyway".
+On a Mac: open it once, choose Done, then System Settings, Privacy & Security, Open Anyway. On Windows: "More info", then "Run anyway".
